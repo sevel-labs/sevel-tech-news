@@ -1,6 +1,9 @@
 import { loadConfig } from './config.js';
-import { runCollect } from './collect/index.js';
+import { isCollectDue, runCollect } from './collect/index.js';
 import { openDb } from './db/db.js';
+import { composeDraft } from './editorial/draft.js';
+import { renderConsole } from './editorial/render.js';
+import { createLlm } from './llm/index.js';
 import { initLogger, log } from './logger.js';
 import { systemClock } from './util/clock.js';
 
@@ -39,12 +42,34 @@ async function cmdCollect(args: string[]): Promise<void> {
   db.close();
 }
 
+async function cmdDraftConsole(): Promise<void> {
+  const config = loadConfig();
+  initLogger({ level: config.env.LOG_LEVEL, logDir: config.paths.logs });
+  const llm = createLlm(config);
+  const db = openDb(config.paths.db);
+  const clock = systemClock(config.env.TIMEZONE);
+  // Comme pour le vrai brouillon : collecte d'abord si la dernière date de plus d'une heure.
+  if (isCollectDue(db, clock.now(), config.env.TIMEZONE, 1)) {
+    console.log('Dernière collecte trop ancienne : collecte préalable…');
+    await runCollect({ db, config, clock });
+  }
+  console.log(`Génération du brouillon avec ${llm.provider} (${llm.modelFor('shortlist')} / ${llm.modelFor('writer')} / ${llm.modelFor('critic')})…`);
+  const started = Date.now();
+  const draft = await composeDraft({ db, config, llm, clock });
+  console.log(`\n${renderConsole(draft)}\n\n(généré en ${Math.round((Date.now() - started) / 1000)} s, rien n'a été envoyé ni enregistré)`);
+  db.close();
+}
+
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   switch (cmd) {
     case 'collect':
       return cmdCollect(args);
     case 'draft':
+      if (args.includes('--console')) return cmdDraftConsole();
+      console.error('"draft" sans --console (envoi au bureau) arrive au jalon 3.');
+      process.exitCode = 1;
+      return;
     case 'login':
     case 'list-groups':
     case 'scores':
