@@ -1,5 +1,6 @@
 import type { DateTime } from 'luxon';
 import type { Feed } from '../config.js';
+import { normalizeUrl } from '../collect/normalize.js';
 import type { ArticleRow } from '../collect/store.js';
 import type { DB } from '../db/db.js';
 import { fromDbDate, toDbDate } from '../util/clock.js';
@@ -37,6 +38,16 @@ export function recentPublishedTitles(db: DB, sinceIso: string): string[] {
   return rows.map((r) => r.title);
 }
 
+/** L'article, sa discussion HN ou le repo/papier associé ont-ils déjà été partagés dans le groupe ? */
+export function isAlreadyShared(a: ArticleRow, shared: Set<string>): boolean {
+  if (!shared.size) return false;
+  if (shared.has(a.url_norm)) return true;
+  if (a.hn_url && shared.has(normalizeUrl(a.hn_url) ?? '')) return true;
+  const repo = a.meta ? (JSON.parse(a.meta) as { github_repo?: unknown }).github_repo : undefined;
+  if (typeof repo === 'string' && shared.has(normalizeUrl(repo) ?? '')) return true;
+  return false;
+}
+
 export function signalOf(a: ArticleRow): number {
   if (a.feed === 'paper') return a.upvotes ?? a.hn_points ?? 0;
   if (a.feed === 'repo') return a.stars ?? a.hn_points ?? 0;
@@ -61,10 +72,16 @@ export function candidateWindowStart(db: DB, now: DateTime, zone: string, editio
   return prevAt > floor ? prevAt : floor;
 }
 
+export interface CandidateSet {
+  byFeed: Record<Feed, Candidate[]>;
+  /** Articles écartés parce que leur lien (ou leur discussion HN) a déjà été partagé dans le groupe. */
+  excludedShared: number;
+}
+
 export function loadCandidates(
   db: DB,
-  opts: { now: DateTime; zone: string; sourcePriority: Map<string, number> },
-): Record<Feed, Candidate[]> {
+  opts: { now: DateTime; zone: string; sourcePriority: Map<string, number>; sharedUrls?: Set<string> },
+): CandidateSet {
   const since = candidateWindowStart(db, opts.now, opts.zone);
   const repoSince = opts.now.minus({ days: REPO_CANDIDATE_DAYS });
   const published = publishedArticleIds(db);
@@ -74,10 +91,16 @@ export function loadCandidates(
 
   const out: Record<Feed, Candidate[]> = { news: [], paper: [], repo: [] };
   const sinceIso = toDbDate(since);
+  const shared = opts.sharedUrls ?? new Set<string>();
+  let excludedShared = 0;
   for (const a of rows) {
     if (published.has(a.id)) continue;
     if (a.feed !== 'repo' && a.published_at < sinceIso) continue;
+    if (isAlreadyShared(a, shared)) {
+      excludedShared++;
+      continue;
+    }
     out[a.feed].push({ ...a, priority: opts.sourcePriority.get(a.source_id) ?? 3 });
   }
-  return { news: prefilter(out.news), paper: prefilter(out.paper), repo: prefilter(out.repo) };
+  return { byFeed: { news: prefilter(out.news), paper: prefilter(out.paper), repo: prefilter(out.repo) }, excludedShared };
 }

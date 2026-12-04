@@ -12,9 +12,17 @@ export function renderHeader(weekStart: DateTime, hook: string): string {
   return `🗞️ Tech News · ${weekLabel(weekStart)}\n${hook}`;
 }
 
+/**
+ * Titre d'une rubrique après le préfixe "Repo de la semaine : " : un titre de la forme "llm.asm : …"
+ * donnerait deux deux-points de suite, le second devient une virgule.
+ */
+export function rubriqueTitle(title: string): string {
+  return title.replace(/^(?:(?:Repo|Paper) de la semaine\s*:\s*)/i, '').replace(/\s+:\s+/, ', ');
+}
+
 /** Message WhatsApp d'un item, exactement tel qu'il sera publié. */
 export function renderItemMessage(it: DraftItem): string {
-  const title = it.section === 'news' ? it.title : `${SECTION_LABEL[it.section]} : ${it.title}`;
+  const title = it.section === 'news' ? it.title : `${SECTION_LABEL[it.section]} : ${rubriqueTitle(it.title)}`;
   const links =
     it.links.length === 1 ? [`🔗 ${it.links[0]!.url}`] : it.links.map((l) => `🔗 ${l.label} : ${l.url}`);
   return [`*${title}*`, it.body, ...links].join('\n');

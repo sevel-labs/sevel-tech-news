@@ -24,6 +24,11 @@ export function normalizeUrl(raw: string): string | null {
     const id = arxivIdFromPath(path);
     if (id) return `https://arxiv.org/abs/${id}`;
   }
+  // La page Hugging Face d'un papier et sa page arXiv désignent le même papier.
+  if (host === 'huggingface.co') {
+    const id = path.match(/^\/papers\/(\d{4}\.\d{4,5})\/?$/)?.[1];
+    if (id) return `https://arxiv.org/abs/${id}`;
+  }
 
   const params = [...u.searchParams.entries()]
     .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !DROP_PARAMS.has(k.toLowerCase()))

@@ -14,6 +14,8 @@ Référence : [SPEC.md](SPEC.md). On avance jalon par jalon, dans l'ordre de la 
 | Sources | Anthropic n'a pas de flux RSS (retiré). Mistral : `mistral.ai/rss.xml`. Le Monde Pixels est désactivé : son flux est réservé à un usage personnel et non collectif. |
 | Signaux | Le schéma ajoute `articles.hn_comments` (règle "Discussion HN si plus de 50 commentaires") et `articles.meta` (JSON). HN est réinterrogé sur au moins 48 h et HF sur au moins 3 jours, parce que points et upvotes montent après la publication. |
 | Aperçus de liens | Pas de `link-preview-js` (failles SSRF sans correctif). L'aperçu est construit à partir des balises og:* déjà récupérées par `fulltext.ts`. |
+| Interface web du bureau | Demandée par le bureau, alors que la spec (§14) la sortait de la V1. `npm run ui` : rendu serveur `node:http`, sans framework, écoute sur `127.0.0.1` seulement (en-tête Host contrôlé contre le DNS rebinding, jeton CSRF et Origin sur chaque formulaire, CSP stricte). Elle réutilise le service d'édition (`src/edition/service.ts`) que les commandes DM utiliseront au jalon 3. Le bouton Publier reste désactivé tant que WhatsApp n'est pas branché : la publication passera par le `ok` du bureau en DM. Accès à distance pour les autres membres du bureau : à décider (Tailscale, tunnel SSH). |
+| Liens déjà partagés à la main | Ajout par rapport à la spec. Table `group_links` (migration 002) : URL normalisée, date du premier partage, origine (`whatsapp`, `import`, `bot`) et titre public de la page. Jamais l'auteur ni le texte du message. Un candidat est écarté si son URL, sa discussion HN ou son repo associé y figure ; les titres des 60 derniers jours sont donnés à la sélection pour éviter la même histoire sous une autre URL ; un contrôle final retire tout item qui citerait un lien partagé. Alimentation : import d'un export de discussion (`cli import-chat` ou l'interface) dès maintenant, puis lecture des messages du groupe par Baileys au jalon 3. |
 
 ## Principes transverses
 
@@ -43,7 +45,9 @@ Référence : [SPEC.md](SPEC.md). On avance jalon par jalon, dans l'ordre de la 
 
 ### 3. WhatsApp (en DRY_RUN=1)
 - `client.ts` (backoff, loggedOut → notify-send), `login`, `list-groups`.
-- DM au bureau, parseur et handlers des commandes.
+- DM au bureau, parseur et handlers des commandes (sur `edition/service.ts`, déjà utilisé par l'interface web).
+- Enregistrement des liens postés dans le groupe (`notify`, `append`, `messaging-history.set`) dans `group_links`, et des liens publiés par le bot (origine `bot`).
+- Interface web lancée par `npm start`, bouton Publier branché sur le même chemin que le `ok` en DM.
 - Tests : parseur de commandes.
 
 ### 4. Publication, réactions, scoring (dry-run, groupe de test)
@@ -59,6 +63,6 @@ Référence : [SPEC.md](SPEC.md). On avance jalon par jalon, dans l'ordre de la 
 ## Points à trancher plus tard
 
 - Limites de débit de l'offre gratuite Gemini : elles ne sont visibles que dans AI Studio. Le client LLM relancera sur les erreurs 429.
-- Repos candidats : la recherche GitHub date un repo à sa création (jusqu'à 30 jours). Au jalon 2, la fenêtre des candidats "repo" devra en tenir compte (10 jours pour les news, 30 pour les repos).
 - Groupe WhatsApp de test pour le jalon 4 : à créer par le bureau.
 - Passage à `DRY_RUN=0` : jamais sans accord explicite.
+- Accès à l'interface web depuis un autre poste que celui du bot.

@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { isCollectDue, runCollect } from './collect/index.js';
 import { openDb } from './db/db.js';
 import { composeDraft } from './editorial/draft.js';
 import { renderConsole } from './editorial/render.js';
+import { parseChatExport, recordSharedLinks } from './group/shared-links.js';
 import { createLlm } from './llm/index.js';
 import { initLogger, log } from './logger.js';
 import { systemClock } from './util/clock.js';
@@ -12,6 +14,7 @@ const HELP = `Usage : npm run cli -- <commande>
   collect [--only id1,id2]   lance une collecte et affiche les statistiques par source
   draft --console            génère un brouillon et l'affiche (jalon 2)
   draft                      génère le brouillon et l'envoie au bureau (jalon 3)
+  import-chat <fichier.txt>  importe les liens d'un export de la discussion du groupe
   login                      affiche le QR code WhatsApp et règle le profil (jalon 3)
   list-groups                liste les groupes WhatsApp et leur JID (jalon 3)
   scores                     tableau des tags et top des items (jalon 4)
@@ -60,6 +63,19 @@ async function cmdDraftConsole(): Promise<void> {
   db.close();
 }
 
+/** Liens déjà partagés à la main : le bot ne les reproposera pas. Seuls l'URL et la date sont gardées. */
+function cmdImportChat(args: string[]): void {
+  const file = args[0];
+  if (!file) throw new Error('usage : npm run cli -- import-chat <export.txt>');
+  const config = loadConfig();
+  initLogger({ level: config.env.LOG_LEVEL, logDir: config.paths.logs });
+  const db = openDb(config.paths.db);
+  const links = parseChatExport(readFileSync(file, 'utf8'), config.env.TIMEZONE);
+  const added = recordSharedLinks(db, links, 'import');
+  console.log(`${links.length} liens trouvés, ${added} nouveaux enregistrés.`);
+  db.close();
+}
+
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   switch (cmd) {
@@ -70,6 +86,8 @@ async function main(): Promise<void> {
       console.error('"draft" sans --console (envoi au bureau) arrive au jalon 3.');
       process.exitCode = 1;
       return;
+    case 'import-chat':
+      return cmdImportChat(args);
     case 'login':
     case 'list-groups':
     case 'scores':

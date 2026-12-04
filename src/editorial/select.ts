@@ -56,6 +56,10 @@ export interface SelectInput {
   shortlists: Record<Feed, Candidate[]>;
   taste: string;
   recentTitles: string[];
+  /** Titres des pages partagées à la main dans le groupe ces dernières semaines. */
+  sharedTitles?: string[];
+  /** URL normalisées déjà partagées dans le groupe : contrôle final, un item qui en cite une est retiré. */
+  sharedUrls?: Set<string>;
   minNews: number;
   maxNews: number;
   tags: Tags;
@@ -111,6 +115,7 @@ export function buildSelectPrompt(input: SelectInput): string {
     `## Candidats repos (${s.repo.length})\n${s.repo.map(describeForSelection).join('\n') || '(aucun)'}`,
     `## Goût du groupe\n${input.taste}`,
     `## Titres publiés ces 4 dernières semaines\n${input.recentTitles.map((t) => `- ${t}`).join('\n') || '(aucun)'}`,
+    `## Déjà partagé à la main par des membres du groupe ces dernières semaines (ne reprends pas ces histoires, même via une autre source)\n${(input.sharedTitles ?? []).map((t) => `- ${t}`).join('\n') || '(rien)'}`,
   ].join('\n\n');
 }
 
@@ -131,6 +136,15 @@ export function sanitizeSelection(out: SelectionOutput, input: SelectInput): Sel
     if (!ids.length) {
       warnings.push(`item ignoré : articles inconnus ou déjà utilisés (${raw.article_ids.join(', ')})`);
       continue;
+    }
+    const shared = input.sharedUrls;
+    if (shared?.size) {
+      const urls = [...ids.flatMap((id) => [all.get(id)!.url, all.get(id)!.hn_url ?? '']), ...raw.links.map((l) => l.url)];
+      const hit = urls.find((u) => u && shared.has(normalizeUrl(u) ?? ''));
+      if (hit) {
+        warnings.push(`item retiré : déjà partagé dans le groupe (${hit})`);
+        continue;
+      }
     }
     if (raw.section !== 'news' && items.some((i) => i.section === raw.section)) {
       warnings.push(`rubrique ${raw.section} en double : seule la première est gardée`);

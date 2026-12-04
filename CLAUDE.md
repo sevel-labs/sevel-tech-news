@@ -15,5 +15,6 @@ Bot WhatsApp de news tech hebdo pour Sevel Labs. Spec complète : `docs/SPEC.md`
 
 - `npm test` : vitest (sans réseau ni WhatsApp)
 - `npm run typecheck`
-- `npm run cli -- <commande>` : `collect`, `draft --console`, `login`, `list-groups`, `scores`
+- `npm run cli -- <commande>` : `collect`, `draft --console`, `import-chat <export.txt>`, `login`, `list-groups`, `scores`
+- `npm run ui` : interface du bureau sur http://127.0.0.1:8787 (locale uniquement)
 - `npm start` : lance le bot

@@ -17,4 +17,14 @@ npm run cli -- collect
 
 Pendant la phase de test, tout est gratuit : le LLM par défaut est Gemini via l'offre gratuite de Google AI Studio (`LLM_PROVIDER=gemini`, clé sur https://aistudio.google.com/apikey). Claude (`LLM_PROVIDER=anthropic`) demande des crédits API prépayés, à prendre une fois le bot validé.
 
+## Interface du bureau
+
+```bash
+npm run ui   # http://127.0.0.1:8787
+```
+
+Tableau de bord (sources, collecte, pause), édition de la semaine (titres, textes, accroche, remplacer ou retirer un item, aperçu WhatsApp), historique, articles collectés, et liens déjà partagés dans le groupe. L'interface n'écoute que sur la machine locale et n'envoie rien sur WhatsApp.
+
+Pour que le bot ne repropose pas un lien déjà posté à la main dans le groupe, importez l'historique : dans WhatsApp, groupe Tech News › Exporter la discussion › Sans médias, puis « Liens du groupe » dans l'interface (ou `npm run cli -- import-chat export.txt`). Seuls les liens et leurs dates sont conservés.
+
 La documentation complète (liaison du numéro, service systemd, poids des emojis, exemples de style) arrive avec le jalon 5.

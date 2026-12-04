@@ -16,3 +16,4 @@ graphify-out/
 .vitest/
 .Rhistory
 .RData
+.claude/

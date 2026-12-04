@@ -7,6 +7,7 @@ import type { LlmClient } from '../llm/index.js';
 import { log } from '../logger.js';
 import { toDbDate, type Clock } from '../util/clock.js';
 import type { FetchLike, Resolver } from '../util/http.js';
+import { enrichSharedTitles, recentSharedTitles, sharedUrlSet } from '../group/shared-links.js';
 import { loadCandidates, recentPublishedTitles } from './candidates.js';
 import { criticPass, type CriticNote } from './critic.js';
 import { loadManualExamples, recentStylePairs, renderExamples } from './examples.js';
@@ -18,6 +19,9 @@ import { shortlistFeed } from './shortlist.js';
 import { buildTasteContext } from './taste.js';
 import type { DraftItem, Section, SkippedSection } from './types.js';
 import { writeItems, type ItemSources } from './write.js';
+
+/** Fenêtre des liens partagés à la main dont le titre est montré à la sélection. */
+export const SHARED_TITLES_DAYS = 60;
 
 export interface Draft {
   isoWeek: string;
@@ -93,8 +97,14 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
   const blacklist = compileBlacklist(config.blacklist);
   const warnings: string[] = [];
 
-  const candidates = loadCandidates(db, { now, zone, sourcePriority });
-  log.info({ news: candidates.news.length, paper: candidates.paper.length, repo: candidates.repo.length }, 'brouillon : candidats');
+  // Liens déjà partagés dans le groupe : titres à jour, puis exclusion des candidats.
+  const sharedSince = toDbDate(now.minus({ days: SHARED_TITLES_DAYS }));
+  await enrichSharedTitles(db, { sinceIso: sharedSince, fetch: deps.fetch, resolve: deps.resolve });
+  const sharedUrls = sharedUrlSet(db);
+  const loaded = loadCandidates(db, { now, zone, sourcePriority, sharedUrls });
+  const candidates = loaded.byFeed;
+  if (loaded.excludedShared) warnings.push(`${loaded.excludedShared} article(s) écarté(s) : déjà partagés dans le groupe`);
+  log.info({ news: candidates.news.length, paper: candidates.paper.length, repo: candidates.repo.length, excludedShared: loaded.excludedShared }, 'brouillon : candidats');
 
   // Étape 1 : tri par flux.
   const shortlists = {
@@ -108,6 +118,8 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
     shortlists,
     taste: buildTasteContext(db, config.weights, now),
     recentTitles: recentPublishedTitles(db, toDbDate(now.minus({ weeks: 4 }))),
+    sharedTitles: recentSharedTitles(db, sharedSince),
+    sharedUrls,
     minNews: config.env.MIN_NEWS,
     maxNews: config.env.MAX_NEWS,
     tags: config.tags,
