@@ -8,6 +8,12 @@
         "value": "inter",
         "createdAt": "2026-12-04T16:56:53.805Z",
         "reason": "Sevel Labs brand: Inter is the body font set in the brand tokens (sevel-labs/website src/styles/tokens.css, knowledge-base 10-direction-artistique.md v2)"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "#efeae1",
+        "createdAt": "2026-12-04T17:55:00.000Z",
+        "reason": "Sevel Labs brand: --paper #EFEAE1 is the brand paper background (sevel-labs/website tokens.css, knowledge-base 10-direction-artistique.md)"
       }
     ]
   }

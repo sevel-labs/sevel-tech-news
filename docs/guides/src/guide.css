@@ -75,19 +75,18 @@ li::marker { color: var(--ink-mute); }
 
 code, kbd { font: 400 8.4pt var(--mono); background: var(--paper-deep); border-radius: 2px; padding: .5pt 3pt; }
 kbd { border: 1px solid var(--hairline-strong); background: var(--paper-light); }
-pre { font: 400 8.2pt/1.55 var(--mono); background: var(--paper-light); border: 1px solid var(--hairline); border-left: 3px solid var(--ink);
-  border-radius: 2px; padding: 8pt 10pt; margin: 6pt 0 10pt; white-space: pre-wrap; word-break: break-word; break-inside: avoid; }
+pre { font: 400 8.2pt/1.55 var(--mono); background: var(--paper-light); border: 1px solid var(--hairline-strong);
+  padding: 8pt 10pt; margin: 6pt 0 10pt; white-space: pre-wrap; word-break: break-word; break-inside: avoid; }
 pre code { background: none; padding: 0; font-size: inherit; }
 pre .c { color: #6B655D; } /* commentaires : 5:1 sur papier clair */
 
 .path { font: 500 8.4pt var(--mono); letter-spacing: .02em; }
 
 /* Encadrés */
-.note { background: var(--paper-light); border: 1px solid var(--hairline); border-left: 3px solid var(--blue); padding: 8pt 11pt; margin: 8pt 0 12pt; break-inside: avoid; border-radius: 2px; }
+.note { background: var(--paper-light); border: 1px solid var(--hairline-strong); padding: 8pt 11pt; margin: 8pt 0 12pt; break-inside: avoid; }
 .note > :last-child { margin-bottom: 0; }
 .note .kicker { display: flex; margin-bottom: 3pt; color: var(--ink); }
-.note--warn { border-left-color: var(--yellow); }
-.note--sec { border-left-color: var(--red); }
+/* La couleur de l'encadré est portée par la pastille de son intitulé. */
 
 /* Étapes */
 .steps { list-style: none; padding: 0; counter-reset: st; margin: 8pt 0 12pt; }
@@ -106,7 +105,7 @@ td code { white-space: nowrap; }
 
 /* Cartes */
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9pt; margin: 8pt 0 12pt; }
-.card { background: var(--paper-light); border: 1px solid var(--hairline); border-radius: 2px; padding: 9pt 11pt; break-inside: avoid; }
+.card { background: var(--paper-light); border: 1px solid var(--hairline); padding: 9pt 11pt; break-inside: avoid; }
 .card h4 { margin: 4pt 0 3pt; font: 650 10.5pt var(--display); letter-spacing: -.01em; }
 .card p { font-size: 8.8pt; color: var(--ink-soft); margin: 0; }
 .card--red { border-top: 3px solid var(--red); } .card--blue { border-top: 3px solid var(--blue); } .card--yellow { border-top: 3px solid var(--yellow); } .card--ink { border-top: 3px solid var(--ink); }
