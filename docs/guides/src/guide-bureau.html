@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Sevel Tech News · Prise en main pour le bureau</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+
+<div class="cover">
+  <div class="cover__brand"><img src="/assets/emblem.svg" alt="">Sevel Labs<span>Tech News</span></div>
+  <div class="cover__main">
+    <span class="kicker"><i class="sw sw--red"></i>Guide · Bureau</span>
+    <h1>Relire, régler le ton, valider<span class="dots"><i></i><i></i><i></i></span></h1>
+    <p class="lede">Pour les membres du bureau : se connecter à l'interface, relire le brouillon de la semaine, donner son avis, valider l'édition et suivre le bilan du mois. Dix minutes par semaine.</p>
+    <div class="bar"><i></i><i></i><i></i></div>
+    <div class="cover__meta"><span class="kicker">Décembre 2026 · jalon 2</span><span class="kicker">Build your edge.</span></div>
+  </div>
+</div>
+
+<div class="toc">
+  <span class="kicker"><i class="sw sw--ink"></i>Sommaire</span>
+  <h2>Ce que tu trouveras ici</h2>
+  <ol>
+    <li>La semaine type<small>Du brouillon du lundi à la publication.</small></li>
+    <li>Se connecter<small>Le lien, ton compte, la sécurité.</small></li>
+    <li>Relire l'édition<small>Corriger, remplacer, retirer, l'accroche.</small></li>
+    <li>Donner son avis et régler le ton<small>Comment tes remarques deviennent des consignes.</small></li>
+    <li>Valider<small>Dire « ça peut partir ».</small></li>
+    <li>Les autres pages<small>Tableau de bord, bilan, liens du groupe, articles.</small></li>
+    <li>Questions fréquentes</li>
+  </ol>
+</div>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>01 · Le principe</span>
+  <h2>La semaine type</h2>
+  <p class="lede">Chaque semaine, le bot lit une quinzaine de sources (blogs, Hacker News, arXiv, GitHub…), choisit les sujets qui comptent pour des étudiants en data et en IA, et rédige un brouillon : quelques news, un repo et un paper de la semaine. Le bureau relit, corrige et valide. Rien ne part sans vous.</p>
+
+  <div class="week">
+    <div><span class="kicker"><i class="sw sw--blue"></i>Lundi matin</span><b>Brouillon prêt</b><span>Le bot prépare l'édition et vous prévient (notification).</span></div>
+    <div><span class="kicker"><i class="sw sw--red"></i>Lundi, mardi</span><b>Relecture</b><span>Chacun corrige ce qui cloche et laisse ses avis.</span></div>
+    <div><span class="kicker"><i class="sw sw--yellow"></i>Dès que c'est bon</span><b>Validation</b><span>Un membre (ou plus, selon votre règle) valide la version finale.</span></div>
+    <div><span class="kicker"><i class="sw sw--ink"></i>Après</span><b>Publication</b><span>Dans le groupe Tech News, quand WhatsApp sera branché.</span></div>
+  </div>
+
+  <div class="note note--warn"><span class="kicker"><i class="sw sw--yellow"></i>En ce moment</span>
+  <p>Le bot est en phase de test (pastille <b>Dry run</b> en haut de l'interface) : il ne publie rien dans le groupe. Ce que le bureau doit faire maintenant, c'est relire les brouillons et dire ce qui ne va pas dans le ton et le choix des sujets. C'est ce retour qui débloque l'étape WhatsApp.</p></div>
+</section>
+
+<section class="chap chap--flow">
+  <span class="kicker"><i class="sw sw--red"></i>02 · Accès</span>
+  <h2>Se connecter</h2>
+
+  <ol class="steps">
+    <li>Ouvre le lien du bureau, par exemple <b>technews.sevel-labs.com</b>, ou le lien que l'admin t'a envoyé. Il marche sur ordinateur et sur téléphone.</li>
+    <li>Entre ton nom de compte (ton prénom en minuscules, en général) et le mot de passe reçu en privé.</li>
+    <li>Tu restes connecté 30 jours sur cet appareil. Sur un ordinateur partagé, clique sur <span class="path">Déconnexion</span> en partant.</li>
+  </ol>
+
+  <div class="note note--sec"><span class="kicker"><i class="sw sw--red"></i>Ton compte</span>
+  <ul>
+    <li>Ton mot de passe est à toi seul : tes avis et tes validations sont signés à ton nom.</li>
+    <li>Garde-le dans un gestionnaire de mots de passe. Mot de passe perdu ou vu par quelqu'un : demande à l'admin de le réinitialiser, l'ancien cessera de marcher partout.</li>
+    <li>Après plusieurs essais ratés, la connexion est bloquée 15 minutes : c'est normal.</li>
+  </ul></div>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>03 · Relecture</span>
+  <h2>Relire l'édition</h2>
+  <p class="lede">Menu <span class="path">Édition</span>. Chaque item a son texte modifiable à gauche et l'aperçu tel qu'il apparaîtra dans WhatsApp à droite. En bas de page, l'aperçu complet de la publication.</p>
+
+  <h3><span class="num">1</span>Commence par les points à vérifier</h3>
+  <p>Un encadré jaune en haut liste ce que le bot a repéré pendant la génération : source injoignable, chiffre douteux, section sautée faute de bon candidat. Lis-les, corrige si besoin, puis <span class="path">Marquer comme vus</span>.</p>
+
+  <h3><span class="num">2</span>Corrige un titre ou un texte</h3>
+  <p>Modifie directement, puis <span class="path">Enregistrer</span>. Les compteurs indiquent la longueur maximale. Ta version devient un exemple de style pour les prochaines éditions : plus tu corriges, plus le bot écrit comme vous.</p>
+
+  <h3><span class="num">3</span>Remplace ou retire un item</h3>
+  <div class="grid">
+    <div class="card card--blue"><span class="kicker">Remplacer</span><h4>Sujet hors cible ou déjà vu</h4><p>Le bot prend le candidat suivant de sa réserve et réécrit l'item. Le bouton indique combien il en reste. Compte une minute.</p></div>
+    <div class="card card--red"><span class="kicker">Retirer</span><h4>Moins d'items cette semaine</h4><p>L'item disparaît et l'accroche est réécrite. Il faut garder au moins 3 news.</p></div>
+  </div>
+
+  <h3><span class="num">4</span>L'accroche</h3>
+  <p>La première ligne du message d'en-tête. Corrige-la à la main, ou <span class="path">Régénérer avec le modèle</span> pour une autre proposition.</p>
+
+  <h3><span class="num">5</span>Vérifie les sources</h3>
+  <p>Sous chaque item, <span class="path">Angle, liens et sources</span> montre les articles d'origine. En cas de doute sur un fait, ouvre la source : le bot n'a pas le droit d'inventer, mais il peut mal lire.</p>
+
+  <p class="small soft">Une tâche longue (remplacement, accroche, brouillon) s'affiche en bas de l'écran ; la page se recharge seule à la fin. Une seule tâche tourne à la fois pour tout le bureau.</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>04 · Le ton</span>
+  <h2>Donner son avis et régler le ton</h2>
+  <p class="lede">Sous chaque item et sous l'accroche, un champ <span class="path">Avis du bureau</span>. Ces avis ne servent pas qu'à cette semaine : avant chaque brouillon, le bot les résume en consignes qu'il suit ensuite pour choisir les sujets, rédiger et écrire l'accroche.</p>
+
+  <h3>Un bon avis</h3>
+  <div class="grid">
+    <div class="card card--blue"><span class="kicker">Utile</span><p>« Trop de chiffres d'affilée, garde-en un ou deux. »<br>« Le repo est bien choisi, plus de projets comme ça. »<br>« L'accroche fait pub, reste factuel. »<br>« Une news sur deux parle de LLM, varie les sujets. »</p></div>
+    <div class="card card--red"><span class="kicker">Moins utile</span><p>« Bof. »<br>« Pas fan. »<br>Une correction de faute de frappe (corrige-la directement dans le texte).</p></div>
+  </div>
+  <p>Dis ce qui ne va pas et ce que tu voudrais à la place. Ce qui revient souvent pèse plus qu'une remarque isolée. Tes avis sont signés ; tu peux retirer les tiens.</p>
+
+  <h3>La page Ton</h3>
+  <p>Menu <span class="path">Ton</span> : les consignes actuelles, et tous les avis des huit dernières semaines.</p>
+  <ul>
+    <li><b>Résumé automatique</b> : refait avant chaque brouillon quand de nouveaux avis sont arrivés, ou tout de suite avec <span class="path">Refaire le résumé depuis les avis</span>.</li>
+    <li><b>Écrites à la main</b> : le bureau peut aussi écrire les consignes lui-même, une par ligne, huit au plus. Elles ne sont alors plus jamais écrasées automatiquement. Vider le champ revient au résumé automatique.</li>
+  </ul>
+  <div class="note"><span class="kicker"><i class="sw sw--blue"></i>Astuce</span>
+  <p>Mettez-vous d'accord à trois sur les consignes écrites à la main : elles s'appliquent à tout le monde, et la dernière personne qui enregistre gagne.</p></div>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>05 · Validation</span>
+  <h2>Valider l'édition</h2>
+  <p class="lede">En bas de la page Édition, le bloc <span class="path">Validation</span>. Valider, c'est dire : « j'ai relu cette version, elle peut partir telle quelle ».</p>
+
+  <ol class="steps">
+    <li>Relis l'édition jusqu'au bout, aperçu compris.</li>
+    <li>Clique sur <span class="path">Je valide cette version</span>. Ton nom apparaît avec la mention <b>valide</b>.</li>
+    <li>Quand le nombre de validations demandé est atteint (1 par défaut, réglé par l'admin), l'édition passe à <b>Prête à publier</b> et le bureau reçoit une notification.</li>
+  </ol>
+
+  <div class="note note--warn"><span class="kicker"><i class="sw sw--yellow"></i>Une correction remet à zéro</span>
+  <p>Toute modification après coup (texte, titre, accroche, remplacement, retrait) rend les validations caduques : elles s'affichent « version précédente ». Il faut revalider. Et si quelqu'un a modifié l'édition pendant que tu la relisais, le bot refuse ta validation et te demande de recharger : tu ne valides jamais une version que tu n'as pas vue.</p></div>
+
+  <p>Tu peux <span class="path">Retirer ma validation</span> tant que l'édition n'est pas publiée. Pour ne rien publier cette semaine : <span class="path">Annuler l'édition de la semaine</span> (le bureau est prévenu).</p>
+</section>
+
+<section class="chap chap--flow">
+  <span class="kicker"><i class="sw sw--red"></i>06 · Le reste</span>
+  <h2>Les autres pages</h2>
+
+  <table>
+    <tr><th>Page</th><th>À quoi elle sert</th></tr>
+    <tr><td><b>Tableau de bord</b></td><td>L'état de la semaine : édition, validations, dernière collecte, notifications. Boutons pour générer le brouillon, collecter, mettre le bot en pause. « Supprimer et régénérer » repart de zéro (les avis sur l'ancienne version sont perdus, les corrections de style sont gardées).</td></tr>
+    <tr><td><b>Bilan</b></td><td>Les chiffres du mois : éditions, items par rubrique, thèmes, réactions, travail du bureau. <span class="path">Rédiger le texte du bilan</span> produit un court récapitulatif à partir de ces seuls chiffres : relis-le avant de le publier (message aux membres, post LinkedIn).</td></tr>
+    <tr><td><b>Historique</b></td><td>Toutes les éditions, avec leur statut.</td></tr>
+    <tr><td><b>Articles</b></td><td>Tout ce que le bot a collecté, avant tri, avec recherche et filtres. Pratique pour vérifier pourquoi un sujet n'a pas été retenu.</td></tr>
+    <tr><td><b>Liens du groupe</b></td><td>Les liens déjà postés à la main dans le groupe : le bot ne les repropose jamais. Importe l'historique depuis WhatsApp (groupe Tech News › Exporter la discussion › Sans médias) ou ajoute un lien à la main. Seuls l'adresse, la date et le titre public de la page sont gardés.</td></tr>
+  </table>
+
+  <h3>Les notifications</h3>
+  <p>Si l'admin les a activées, tu reçois un message (application ntfy ou salon Discord) quand le brouillon est prêt ou a échoué, quand quelqu'un laisse un avis, quand l'édition est validée ou annulée. Un appui ouvre directement la bonne page. Le texte de l'édition n'est jamais dans la notification.</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>07 · FAQ</span>
+  <h2>Questions fréquentes</h2>
+
+  <div class="keep"><h3>Le bot peut-il publier tout seul ?</h3>
+  <p>Non. Aujourd'hui il est en mode test et ne peut rien envoyer dans le groupe. Plus tard, il publiera seulement après validation du bureau. Le passage en mode réel est une décision du bureau.</p></div>
+
+  <div class="keep"><h3>Un fait me semble faux.</h3>
+  <p>Ouvre les sources de l'item. Si c'est une erreur, corrige le texte ou remplace l'item, et laisse un avis : le bot apprend des corrections.</p></div>
+
+  <div class="keep"><h3>Le brouillon n'est pas arrivé lundi.</h3>
+  <p>Regarde le tableau de bord : bot en pause, tâche en échec ? Tu peux lancer <span class="path">Générer le brouillon de la semaine</span>. Compte plusieurs minutes. Si ça échoue encore, préviens l'admin avec le message d'erreur.</p></div>
+
+  <div class="keep"><h3>J'ai validé trop vite.</h3>
+  <p><span class="path">Retirer ma validation</span>, puis corrige. Toute correction remet de toute façon les validations à zéro.</p></div>
+
+  <div class="keep"><h3>Deux personnes modifient en même temps ?</h3>
+  <p>La dernière qui enregistre un item gagne pour cet item. Les validations, elles, sont protégées : on ne peut valider que la version affichée.</p></div>
+
+  <div class="keep"><h3>Qui voit quoi ?</h3>
+  <p>Seuls les comptes du bureau voient l'interface. Les avis et validations portent le nom de leur auteur. Les membres du groupe ne voient que ce qui est publié.</p></div>
+
+  <div class="note"><span class="kicker"><i class="sw sw--blue"></i>Un souci ?</span>
+  <p>Problème de compte, de lien ou une erreur bizarre : contacte l'admin du bot (la personne qui l'héberge), avec une capture si possible, sans y faire figurer ton mot de passe.</p></div>
+</section>
+
+</body>
+</html>

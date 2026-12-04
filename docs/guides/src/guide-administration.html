@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Sevel Tech News · Guide d'installation et d'administration</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+
+<div class="cover">
+  <div class="cover__brand"><img src="/assets/emblem.svg" alt="">Sevel Labs<span>Tech News</span></div>
+  <div class="cover__main">
+    <span class="kicker"><i class="sw sw--blue"></i>Guide · Administration</span>
+    <h1>Installer et faire tourner Tech News<span class="dots"><i></i><i></i><i></i></span></h1>
+    <p class="lede">Pour la personne qui héberge le bot : installation, clé Gemini, comptes du bureau, lien public à adresse fixe, notifications, mise en service et sauvegardes.</p>
+    <div class="bar"><i></i><i></i><i></i></div>
+    <div class="cover__meta"><span class="kicker">Décembre 2026 · jalon 2</span><span class="kicker">github.com/sevel-labs/sevel-tech-news</span></div>
+  </div>
+</div>
+
+<div class="toc">
+  <span class="kicker"><i class="sw sw--ink"></i>Sommaire</span>
+  <h2>Ce que tu vas faire</h2>
+  <ol>
+    <li>Avant de commencer<small>La machine, les comptes, qui fait quoi.</small></li>
+    <li>Installer le bot<small>Node.js, le dépôt, le fichier .env.</small></li>
+    <li>Brancher le modèle de langue<small>Clé Gemini gratuite, ou Anthropic plus tard.</small></li>
+    <li>Créer les comptes du bureau<small>Un compte par membre, mot de passe affiché une seule fois.</small></li>
+    <li>Ouvrir l'interface au bureau<small>Lien temporaire, puis adresse fixe sur sevel-labs.com.</small></li>
+    <li>Recevoir les notifications<small>ntfy sur téléphone, Discord ou Slack.</small></li>
+    <li>Faire tourner en continu<small>Service systemd, journaux, mises à jour.</small></li>
+    <li>Sauvegarder et sécuriser<small>Données, secrets, règles du dépôt public.</small></li>
+    <li>Dépannage et suite<small>Erreurs courantes, et ce qui arrive avec WhatsApp.</small></li>
+  </ol>
+</div>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>01 · Avant de commencer</span>
+  <h2>La machine et les comptes</h2>
+  <p class="lede">Le bot tourne sur une seule machine : il collecte les news, prépare le brouillon du lundi et sert l'interface du bureau. Il ne demande ni serveur payant ni base de données externe.</p>
+
+  <div class="grid">
+    <div class="card card--blue"><span class="kicker">Machine</span><h4>Linux, macOS ou WSL</h4><p>Allumée quand le bureau veut travailler : un vieux portable, un mini-PC ou une petite VM suffisent. Node.js 20 ou plus récent, git, environ 500 Mo libres.</p></div>
+    <div class="card card--red"><span class="kicker">Modèle de langue</span><h4>Un compte Google</h4><p>Pour la clé Gemini gratuite (sans carte bancaire). Anthropic reste possible plus tard, avec des crédits prépayés.</p></div>
+    <div class="card card--yellow"><span class="kicker">Adresse fixe</span><h4>Accès Cloudflare de sevel-labs.com</h4><p>Seulement pour une adresse du type technews.sevel-labs.com. Sans ça, l'interface marche avec un lien temporaire.</p></div>
+    <div class="card card--ink"><span class="kicker">Notifications</span><h4>ntfy ou un serveur Discord</h4><p>Facultatif. L'application ntfy sur le téléphone de chaque membre, ou un salon Discord du bureau.</p></div>
+  </div>
+
+  <h3>Qui fait quoi</h3>
+  <table>
+    <tr><th>Tâche</th><th>Qui</th><th>Fréquence</th></tr>
+    <tr><td>Installer, mettre à jour, sauvegarder</td><td>l'admin (toi)</td><td>une fois, puis à chaque version</td></tr>
+    <tr><td>Créer ou réinitialiser les comptes</td><td>l'admin</td><td>à l'arrivée d'un membre ou sur demande</td></tr>
+    <tr><td>Relire, corriger, donner son avis, valider</td><td>tout le bureau</td><td>chaque semaine, lundi et mardi</td></tr>
+    <tr><td>Passer le bot en mode réel (<code>DRY_RUN=0</code>)</td><td>décision du bureau</td><td>une fois, après les tests WhatsApp</td></tr>
+  </table>
+
+  <div class="note note--sec"><span class="kicker"><i class="sw sw--red"></i>Règle d'or</span>
+  <p>Le dépôt est public. Rien de secret n'y entre jamais : ni clé, ni mot de passe, ni numéro de téléphone, ni identifiant de groupe. Tout ça vit dans <code>.env</code> et dans <code>data/</code>, deux chemins ignorés par git.</p></div>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>02 · Installation</span>
+  <h2>Installer le bot</h2>
+  <p class="lede">Dix minutes, dans un terminal. Les dépendances sont épinglées à la version exacte : <code>npm ci</code> installe exactement ce qui a été testé.</p>
+
+  <ol class="steps">
+    <li><b>Vérifier Node.js et git.</b> Il faut Node 20 au minimum (22 ou 24 recommandés).
+<pre><code>node --version     <span class="c"># v20 ou plus</span>
+git --version</code></pre>
+    Si Node manque ou est trop ancien, installe-le depuis nodejs.org ou avec <code>nvm</code>.</li>
+    <li><b>Récupérer le code.</b>
+<pre><code>git clone https://github.com/sevel-labs/sevel-tech-news.git
+cd sevel-tech-news
+npm ci</code></pre></li>
+    <li><b>Créer le fichier de configuration.</b>
+<pre><code>cp .env.example .env
+chmod 600 .env     <span class="c"># lisible par toi seul</span></code></pre>
+    Ouvre <code>.env</code> dans un éditeur. Chaque variable y est commentée ; les sections suivantes disent quoi remplir. Laisse <code>DRY_RUN=1</code>.</li>
+    <li><b>Vérifier que tout marche.</b>
+<pre><code>npm test           <span class="c"># tests sans réseau ni WhatsApp</span>
+npm run typecheck</code></pre></li>
+  </ol>
+
+  <h3>Les variables à connaître</h3>
+  <table>
+    <tr><th>Variable</th><th>Rôle</th><th>Valeur de départ</th></tr>
+    <tr><td><code>LLM_PROVIDER</code></td><td>Fournisseur du modèle</td><td><code>gemini</code></td></tr>
+    <tr><td><code>GEMINI_API_KEY</code></td><td>Clé Gemini (section 03)</td><td>à remplir</td></tr>
+    <tr><td><code>DRY_RUN</code></td><td>1 = rien ne part dans le groupe</td><td><code>1</code>, ne pas toucher</td></tr>
+    <tr><td><code>MIN_NEWS</code>, <code>MAX_NEWS</code></td><td>Nombre de news par édition</td><td>3 et 6</td></tr>
+    <tr><td><code>VALIDATIONS_REQUIRED</code></td><td>Membres qui doivent valider une édition</td><td><code>1</code> (2 si le bureau préfère)</td></tr>
+    <tr><td><code>UI_PUBLIC_URL</code>, <code>CLOUDFLARE_TUNNEL_TOKEN</code></td><td>Adresse fixe (section 05)</td><td>vides</td></tr>
+    <tr><td><code>NOTIFY_*</code></td><td>Notifications (section 06)</td><td>vides</td></tr>
+    <tr><td><code>GITHUB_TOKEN</code></td><td>Facultatif : relève la limite de l'API GitHub pour les repos</td><td>vide</td></tr>
+  </table>
+  <p class="small soft">Les variables WhatsApp (<code>BUREAU_NUMBERS</code>, <code>TECH_NEWS_GROUP_JID</code>) ne servent qu'au jalon 3. Elles restent à leurs valeurs d'exemple pour l'instant.</p>
+</section>
+
+<section class="chap chap--flow">
+  <span class="kicker"><i class="sw sw--red"></i>03 · Modèle de langue</span>
+  <h2>Brancher Gemini</h2>
+  <p class="lede">Le bot utilise trois rôles : tri des articles, rédaction et relecture. Avec Gemini, l'offre gratuite suffit pour une édition par semaine.</p>
+
+  <ol class="steps">
+    <li>Ouvre <b>aistudio.google.com/apikey</b> avec le compte Google de l'association (pas un compte perso si possible).</li>
+    <li>Clique sur <span class="path">Create API key</span>, choisis ou crée un projet, puis copie la clé.</li>
+    <li>Colle-la dans <code>.env</code> : <code>GEMINI_API_KEY=…</code>. Ne la colle nulle part ailleurs (ni Discord, ni issue GitHub, ni capture d'écran).</li>
+    <li>Fais un premier essai complet, sans rien envoyer :
+<pre><code>npm run cli -- collect           <span class="c"># ramasse les news des sources</span>
+npm run cli -- draft --console   <span class="c"># prépare un brouillon et l'affiche</span></code></pre>
+    Compte plusieurs minutes : l'offre gratuite est lente et le bot réessaie quand le modèle est saturé.</li>
+  </ol>
+
+  <div class="note note--warn"><span class="kicker"><i class="sw sw--yellow"></i>À savoir</span>
+  <p>En offre gratuite, Google peut utiliser les contenus envoyés pour améliorer ses produits. Le bot n'envoie que des news publiques, ses consignes et les avis du bureau sur le ton : rien de personnel. Les limites de débit ne sont visibles que dans AI Studio.</p></div>
+
+  <h3>Passer à Anthropic, plus tard</h3>
+  <p>Si le bureau veut les modèles prévus par la spec : crée des crédits prépayés sur console.anthropic.com (distincts d'un abonnement Claude), puis dans <code>.env</code> : <code>LLM_PROVIDER=anthropic</code> et <code>ANTHROPIC_API_KEY=…</code>. Les modèles par défaut sont déjà renseignés.</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>04 · Comptes</span>
+  <h2>Créer les comptes du bureau</h2>
+  <p class="lede">Un compte par personne : chaque avis, correction et validation est signé. Le mot de passe est généré par le bot, haché en base, et affiché une seule fois.</p>
+
+<pre><code>npm run cli -- ui-user add camille    <span class="c"># crée le compte, affiche le mot de passe</span>
+npm run cli -- ui-user list           <span class="c"># liste les comptes</span>
+npm run cli -- ui-user reset camille  <span class="c"># nouveau mot de passe, déconnecte partout</span>
+npm run cli -- ui-user remove camille <span class="c"># supprime le compte et ses sessions</span></code></pre>
+
+  <p>Le nom : minuscules, chiffres, tiret ou tiret bas, 2 à 32 caractères (le prénom suffit).</p>
+
+  <div class="note note--sec"><span class="kicker"><i class="sw sw--red"></i>Transmettre un mot de passe</span>
+  <ul>
+    <li>Lance la commande dans un terminal à toi, pas dans un outil qui garde l'historique ou le partage.</li>
+    <li>Envoie le mot de passe à la personne seule, en message privé éphémère, ou dis-le de vive voix. Jamais dans le groupe du bureau, jamais par mail en clair avec le lien.</li>
+    <li>Ne le note pas dans un fichier du dépôt. En cas de doute (mot de passe vu par quelqu'un d'autre) : <code>ui-user reset</code>.</li>
+  </ul></div>
+
+  <p class="small soft">Une session dure 30 jours. Après 5 mauvais mots de passe depuis la même adresse (ou 10 sur le même compte), les connexions sont bloquées 15 minutes.</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>05 · Interface</span>
+  <h2>Ouvrir l'interface au bureau</h2>
+  <p class="lede">L'interface n'écoute que sur la machine elle-même. Pour le reste du bureau, un tunnel Cloudflare l'expose en HTTPS : rien à ouvrir sur la box, aucun port exposé.</p>
+
+  <div class="grid">
+    <div class="card card--ink"><span class="kicker">Sur la machine</span><h4><code>npm run ui</code></h4><p>http://127.0.0.1:8787, pour toi seul. Pratique pour tester.</p></div>
+    <div class="card card--blue"><span class="kicker">Pour le bureau</span><h4><code>npm run ui:public</code></h4><p>Lien HTTPS public, connexion obligatoire. Temporaire par défaut, fixe une fois configuré.</p></div>
+  </div>
+
+  <h3><span class="num">A</span>Installer cloudflared</h3>
+  <p>Le connecteur de Cloudflare, gratuit. Sur Debian ou Ubuntu, le paquet <code>.deb</code> de la page « Downloads » de la doc Cloudflare (cherche <i>cloudflared downloads</i>) ; sur macOS : <code>brew install cloudflared</code>. Vérifie avec <code>cloudflared --version</code>.</p>
+
+  <h3><span class="num">B</span>Lien temporaire, sans compte</h3>
+  <p>Avec <code>.env</code> sans <code>CLOUDFLARE_TUNNEL_TOKEN</code>, <code>npm run ui:public</code> affiche un lien <code>https://…trycloudflare.com</code>. Il change à chaque lancement et meurt avec la commande : bien pour une démo, pénible au quotidien. Les notifications utilisent ce lien tant qu'il est actif.</p>
+
+  <h3><span class="num">C</span>Adresse fixe sur sevel-labs.com</h3>
+  <p>Prérequis : le domaine <b>sevel-labs.com</b> est géré dans un compte Cloudflare (ses serveurs DNS pointent vers Cloudflare). Si ce n'est pas le cas, la personne qui gère le domaine doit d'abord l'ajouter à Cloudflare (offre gratuite) en recopiant les enregistrements DNS existants, pour ne pas casser le site.</p>
+
+  <ol class="steps">
+    <li>Ouvre le tableau de bord <b>Zero Trust</b> de Cloudflare (one.dash.cloudflare.com), puis <span class="path">Networks › Tunnels</span> (selon la version : <span class="path">Networks › Connectors</span>).</li>
+    <li><span class="path">Create a tunnel</span> › type <b>Cloudflared</b> › nom : <code>sevel-tech-news</code>.</li>
+    <li>La page suivante propose une commande d'installation contenant <code>--token eyJ…</code>. <b>Ne la lance pas</b> : copie seulement la longue chaîne après <code>--token</code>. C'est le jeton du tunnel, un secret.</li>
+    <li>Onglet des noms d'hôte publics (<span class="path">Public hostnames</span> ou <span class="path">Published application routes</span>) : sous-domaine <code>technews</code>, domaine <code>sevel-labs.com</code>, chemin vide, service <b>HTTP</b> vers <code>localhost:8787</code>. Enregistre.</li>
+    <li>Dans <code>.env</code> :
+<pre><code>UI_PUBLIC_URL=https://technews.sevel-labs.com
+CLOUDFLARE_TUNNEL_TOKEN=eyJ…   <span class="c"># le jeton copié à l'étape 3</span></code></pre></li>
+    <li>Lance <code>npm run ui:public</code>. Le message « Lien du bureau : https://technews.sevel-labs.com » apparaît quand le tunnel est connecté. Ouvre l'adresse : la page de connexion doit s'afficher.</li>
+  </ol>
+
+  <div class="note"><span class="kicker"><i class="sw sw--blue"></i>Bon à savoir</span>
+  <ul>
+    <li>Le jeton passe à cloudflared par une variable d'environnement, jamais sur la ligne de commande.</li>
+    <li>Si tu changes de port (<code>UI_PORT=8788</code>), change aussi le service du nom d'hôte dans Cloudflare.</li>
+    <li>« Hôte non autorisé » dans le navigateur : <code>UI_PUBLIC_URL</code> ne correspond pas exactement au nom d'hôte configuré dans Cloudflare.</li>
+    <li>Pour une couche de plus, Cloudflare Access peut demander un code envoyé par mail avant même la page de connexion (<span class="path">Access › Applications</span>, politique limitée aux adresses du bureau). Facultatif.</li>
+  </ul></div>
+</section>
+
+<section class="chap chap--flow">
+  <span class="kicker"><i class="sw sw--red"></i>06 · Notifications</span>
+  <h2>Prévenir le bureau</h2>
+  <p class="lede">Brouillon prêt ou en échec, nouvel avis, édition validée ou annulée : le bot peut le signaler. Une notification ne contient qu'un titre court et le lien vers l'interface, jamais le texte de l'édition.</p>
+
+  <h3><span class="num">A</span>ntfy, sur le téléphone de chaque membre</h3>
+  <p>Le plus simple : pas de compte, une application gratuite (Android, iOS) ; ntfy.sh est un service public.</p>
+  <ol class="steps">
+    <li>Choisis un sujet long et impossible à deviner : sur ntfy.sh, quiconque connaît le sujet peut lire les messages et en envoyer.
+<pre><code>echo "technews-$(openssl rand -hex 12)"</code></pre></li>
+    <li>Dans <code>.env</code> : <code>NOTIFY_NTFY_URL=https://ntfy.sh/technews-…</code> (le sujet généré).</li>
+    <li>Chaque membre installe ntfy, touche <b>+</b> et s'abonne au même sujet. Transmets le sujet comme un mot de passe, en privé.</li>
+    <li>Redémarre l'interface, puis <span class="path">Tableau de bord › Notifications › Envoyer une notification de test</span>.</li>
+  </ol>
+  <p class="small soft">Avec un serveur ntfy à vous ou un sujet protégé, renseigne aussi <code>NOTIFY_NTFY_TOKEN</code> (jeton d'accès ntfy).</p>
+
+  <h3><span class="num">B</span>Discord ou Slack</h3>
+  <p><b>Discord :</b> paramètres du salon du bureau › <span class="path">Intégrations › Webhooks › Nouveau webhook</span> › copier l'URL. <b>Slack :</b> application « Incoming Webhooks » sur le canal voulu. Puis :</p>
+<pre><code>NOTIFY_WEBHOOK_URL=https://discord.com/api/webhooks/…
+NOTIFY_WEBHOOK_FORMAT=discord      <span class="c"># ou slack</span></code></pre>
+  <p class="small soft">L'URL d'un webhook permet d'écrire dans le salon : c'est un secret, elle reste dans <code>.env</code>. Le bot désactive les mentions (@everyone ne peut pas partir).</p>
+
+  <h3><span class="num">C</span>Sur la machine du bot</h3>
+  <p><code>NOTIFY_DESKTOP=1</code> affiche une notification système (Linux, <code>notify-send</code>). Utile si la machine du bot est aussi ton poste.</p>
+  <p>Les canaux se cumulent. Un canal en panne est noté dans les journaux et n'empêche rien d'autre.</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>07 · En continu</span>
+  <h2>Faire tourner l'interface en service</h2>
+  <p class="lede">Pour que l'adresse fixe reste en ligne sans terminal ouvert, et redémarre après une coupure.</p>
+
+  <p>Sur Linux, crée le fichier <code>~/.config/systemd/user/sevel-tech-news-ui.service</code> (adapte le chemin du dépôt) :</p>
+<pre><code>[Unit]
+Description=Sevel Tech News, interface du bureau
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/toi/sevel-tech-news
+ExecStart=/usr/bin/env npm run ui:public
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target</code></pre>
+<pre><code>systemctl --user daemon-reload
+systemctl --user enable --now sevel-tech-news-ui
+loginctl enable-linger "$USER"            <span class="c"># tourne même sans session ouverte</span>
+journalctl --user -u sevel-tech-news-ui -f <span class="c"># suivre les journaux</span></code></pre>
+  <p class="small soft">Si <code>npm</code> vient de nvm, remplace <code>/usr/bin/env npm</code> par son chemin complet (<code>which npm</code>). Le service complet du bot (collecte quotidienne, brouillon du lundi, WhatsApp) arrivera avec <code>npm start</code> au jalon 5 ; d'ici là, le brouillon se lance depuis le tableau de bord.</p>
+
+  <h3>Mettre à jour</h3>
+<pre><code>git pull
+npm ci
+npm test
+systemctl --user restart sevel-tech-news-ui</code></pre>
+  <p>Les changements de base de données s'appliquent seuls au démarrage (migrations numérotées). Fais une sauvegarde avant (section suivante).</p>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>08 · Sauvegarde et sécurité</span>
+  <h2>Sauvegarder et sécuriser</h2>
+
+  <h3>Ce qui compte</h3>
+  <table>
+    <tr><th>Chemin</th><th>Contenu</th><th>Sauvegarde</th></tr>
+    <tr><td><code>data/bot.db</code></td><td>Articles, éditions, avis, validations, comptes (mots de passe hachés), liens du groupe</td><td>chaque semaine</td></tr>
+    <tr><td><code>.env</code></td><td>Clés et jetons</td><td>dans un gestionnaire de mots de passe, pas en clair</td></tr>
+    <tr><td><code>config/</code></td><td>Sources, exemples de style, poids des emojis</td><td>déjà dans git</td></tr>
+  </table>
+<pre><code><span class="c"># copie cohérente même pendant que l'interface tourne</span>
+sqlite3 data/bot.db ".backup 'sauvegardes/bot-$(date +%F).db'"</code></pre>
+  <p class="small soft">Sans l'outil <code>sqlite3</code> : arrête l'interface, copie le dossier <code>data/</code>, relance. Garde les sauvegardes hors du dépôt et hors des dossiers partagés publiquement.</p>
+
+  <h3>Check-list sécurité</h3>
+  <ul class="check">
+    <li><code>.env</code> en <code>chmod 600</code>, jamais commité, jamais copié dans une conversation.</li>
+    <li><code>DRY_RUN=1</code> tant que le bureau n'a pas décidé explicitement de publier en vrai.</li>
+    <li>Un compte par personne ; supprime le compte d'un membre qui quitte le bureau.</li>
+    <li>Sujet ntfy et URL de webhook traités comme des mots de passe.</li>
+    <li>Jeton du tunnel : si tu penses qu'il a fuité, supprime le tunnel dans Cloudflare et recrées-en un.</li>
+    <li>Clé Gemini : en cas de fuite, supprime-la dans AI Studio et crée-en une autre.</li>
+    <li>Mises à jour régulières (<code>git pull</code>) : les dépendances sont épinglées et revues.</li>
+  </ul>
+</section>
+
+<section class="chap">
+  <span class="kicker"><i class="sw sw--red"></i>09 · Dépannage</span>
+  <h2>Quand ça coince</h2>
+  <table>
+    <tr><th>Symptôme</th><th>Cause probable</th><th>Que faire</th></tr>
+    <tr><td>« Le port 8787 est déjà pris »</td><td>L'interface tourne déjà (service ou autre terminal)</td><td><code>systemctl --user status sevel-tech-news-ui</code>, ou <code>UI_PORT=8788 npm run ui</code></td></tr>
+    <tr><td>« Impossible de lancer cloudflared »</td><td>cloudflared absent du PATH</td><td>Installer (section 05), ou <code>CLOUDFLARED=/chemin/cloudflared</code></td></tr>
+    <tr><td>« Hôte non autorisé » (421)</td><td><code>UI_PUBLIC_URL</code> différente du nom d'hôte Cloudflare</td><td>Corriger l'une ou l'autre, redémarrer</td></tr>
+    <tr><td>Page Cloudflare « Bad gateway » (502)</td><td>Tunnel connecté mais interface arrêtée, ou mauvais port</td><td>Vérifier le service et le port du nom d'hôte</td></tr>
+    <tr><td>« Aucun compte »</td><td>Base neuve</td><td><code>npm run cli -- ui-user add &lt;nom&gt;</code></td></tr>
+    <tr><td>Brouillon très long ou en échec (429, 503)</td><td>Limites de l'offre gratuite Gemini</td><td>Réessayer plus tard ; les modèles de secours prennent le relais</td></tr>
+    <tr><td>Notification de test en échec</td><td>URL, sujet ou webhook mal copiés</td><td>Le message d'erreur du tableau de bord donne le canal et le code HTTP</td></tr>
+    <tr><td>« Trop de tentatives »</td><td>Mots de passe erronés</td><td>Attendre 15 min, ou <code>ui-user reset</code></td></tr>
+  </table>
+
+  <h3>La suite : WhatsApp (jalon 3)</h3>
+  <p>La publication dans le groupe arrivera après le retour du bureau sur le ton des brouillons. Il faudra alors : un numéro dédié au bot (pas un numéro perso), le lier avec <code>npm run cli -- login</code>, récupérer l'identifiant du groupe avec <code>list-groups</code>, renseigner les numéros du bureau, et tester dans un groupe de test. Le passage en mode réel ne se fera qu'avec l'accord explicite du bureau. Un guide dédié accompagnera ce jalon.</p>
+
+  <div class="note"><span class="kicker"><i class="sw sw--blue"></i>Références</span>
+  <p><code>README.md</code> pour les commandes, <code>docs/SPEC.md</code> pour le fonctionnement complet, <code>docs/PLAN.md</code> pour les décisions et le planning. Pour le bureau : le guide « Prise en main ».</p></div>
+</section>
+
+</body>
+</html>
