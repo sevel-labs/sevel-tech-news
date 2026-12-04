@@ -25,6 +25,10 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
+  if ((err as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+    console.error(`Le port ${process.env.UI_PORT ?? DEFAULT_UI_PORT} est déjà pris (l'interface tourne peut-être déjà). Autre port : UI_PORT=8788 npm run ui`);
+    process.exit(1);
+  }
   console.error(err instanceof Error ? err.message : err);
   process.exit(1);
 });
