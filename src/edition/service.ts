@@ -212,6 +212,9 @@ export function dropItem(db: DB, editionId: number, position: number, minNews: n
   db.transaction(() => {
     db.prepare('UPDATE style_examples SET item_id = NULL WHERE item_id = ?').run(it.id);
     db.prepare('DELETE FROM edition_items WHERE id = ?').run(it.id);
+    // Les avis suivent leur item : ceux de l'item retiré deviennent des avis généraux.
+    db.prepare('UPDATE edition_feedback SET item_position = NULL WHERE edition_id = ? AND item_position = ?').run(editionId, position);
+    db.prepare('UPDATE edition_feedback SET item_position = item_position - 1 WHERE edition_id = ? AND item_position > ?').run(editionId, position);
     renumber(db, editionId);
     if (it.section !== 'news') {
       const e = requireEdition(db, editionId);
@@ -336,4 +339,40 @@ export function clearWarnings(db: DB, editionId: number): void {
 
 export function nowDb(deps: { clock: { now(): import('luxon').DateTime } }): string {
   return toDbDate(deps.clock.now());
+}
+
+// --- Avis du bureau --------------------------------------------------------------
+
+export interface FeedbackRow {
+  id: number;
+  edition_id: number;
+  item_position: number | null;
+  author: string;
+  text: string;
+  created_at: string;
+}
+
+export const MAX_FEEDBACK = 2000;
+
+/** Avis d'un membre du bureau sur un item (position) ou sur l'édition entière (null). */
+export function addFeedback(db: DB, editionId: number, position: number | null, author: string, text: string, now: string): number {
+  requireEdition(db, editionId);
+  if (position !== null) requireItem(db, editionId, position);
+  const body = text.trim();
+  if (!body) throw new EditionError('avis vide');
+  if (body.length > MAX_FEEDBACK) throw new EditionError(`avis trop long (${MAX_FEEDBACK} caractères au plus)`);
+  return Number(
+    db.prepare('INSERT INTO edition_feedback (edition_id, item_position, author, text, created_at) VALUES (?, ?, ?, ?, ?)').run(editionId, position, author, body, now)
+      .lastInsertRowid,
+  );
+}
+
+export function listFeedback(db: DB, editionId: number): FeedbackRow[] {
+  return db.prepare('SELECT * FROM edition_feedback WHERE edition_id = ? ORDER BY created_at, id').all(editionId) as FeedbackRow[];
+}
+
+/** Un membre ne peut retirer que ses propres avis. */
+export function deleteFeedback(db: DB, feedbackId: number, author: string): void {
+  const changes = db.prepare('DELETE FROM edition_feedback WHERE id = ? AND author = ?').run(feedbackId, author).changes;
+  if (!changes) throw new EditionError('avis introuvable, ou écrit par un autre membre');
 }

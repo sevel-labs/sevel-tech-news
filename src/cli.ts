@@ -6,8 +6,9 @@ import { composeDraft } from './editorial/draft.js';
 import { renderConsole } from './editorial/render.js';
 import { parseChatExport, recordSharedLinks } from './group/shared-links.js';
 import { createLlm } from './llm/index.js';
+import { AuthError, generatePassword, listUsers, removeUser, setUser } from './ui/auth.js';
 import { initLogger, log } from './logger.js';
-import { systemClock } from './util/clock.js';
+import { systemClock, toDbDate } from './util/clock.js';
 
 const HELP = `Usage : npm run cli -- <commande>
 
@@ -15,6 +16,10 @@ const HELP = `Usage : npm run cli -- <commande>
   draft --console            génère un brouillon et l'affiche (jalon 2)
   draft                      génère le brouillon et l'envoie au bureau (jalon 3)
   import-chat <fichier.txt>  importe les liens d'un export de la discussion du groupe
+  ui-user add <nom>          crée un compte pour l'interface et affiche son mot de passe
+  ui-user reset <nom>        nouveau mot de passe (déconnecte ses sessions)
+  ui-user remove <nom>       supprime le compte
+  ui-user list               liste les comptes
   login                      affiche le QR code WhatsApp et règle le profil (jalon 3)
   list-groups                liste les groupes WhatsApp et leur JID (jalon 3)
   scores                     tableau des tags et top des items (jalon 4)
@@ -76,6 +81,38 @@ function cmdImportChat(args: string[]): void {
   db.close();
 }
 
+/** Comptes de l'interface du bureau. Le mot de passe est généré et affiché une seule fois. */
+async function cmdUiUser(args: string[]): Promise<void> {
+  const [action, name] = args;
+  const config = loadConfig();
+  const db = openDb(config.paths.db);
+  try {
+    if (action === 'list') {
+      const users = listUsers(db);
+      if (!users.length) console.log('Aucun compte. Crée-en un : npm run cli -- ui-user add <nom>');
+      for (const u of users) console.log(`${u.name.padEnd(20)} créé le ${u.created_at.slice(0, 10)} · ${u.sessions} session(s) ouverte(s)`);
+      return;
+    }
+    if (!name || !['add', 'reset', 'remove'].includes(action ?? '')) throw new Error('usage : npm run cli -- ui-user add|reset|remove <nom> | list');
+    const user = name.toLowerCase();
+    if (action === 'remove') {
+      console.log(removeUser(db, user) ? `Compte ${user} supprimé.` : `Pas de compte ${user}.`);
+      return;
+    }
+    const exists = listUsers(db).some((u) => u.name === user);
+    if (action === 'add' && exists) throw new Error(`le compte ${user} existe déjà (reset pour changer son mot de passe)`);
+    if (action === 'reset' && !exists) throw new Error(`pas de compte ${user}`);
+    const password = generatePassword();
+    await setUser(db, user, password, toDbDate(systemClock(config.env.TIMEZONE).now()));
+    console.log(`Compte ${user} ${action === 'add' ? 'créé' : 'mis à jour'}.\nMot de passe : ${password}\n(affiché une seule fois : transmets-le par un canal privé)`);
+  } catch (err) {
+    if (err instanceof AuthError) throw new Error(err.message);
+    throw err;
+  } finally {
+    db.close();
+  }
+}
+
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   switch (cmd) {
@@ -86,6 +123,8 @@ async function main(): Promise<void> {
       console.error('"draft" sans --console (envoi au bureau) arrive au jalon 3.');
       process.exitCode = 1;
       return;
+    case 'ui-user':
+      return cmdUiUser(args);
     case 'import-chat':
       return cmdImportChat(args);
     case 'login':

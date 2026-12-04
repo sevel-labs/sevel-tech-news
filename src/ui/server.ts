@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { DateTime } from 'luxon';
 import type { Config } from '../config.js';
@@ -6,9 +6,11 @@ import { isCollectDue, runCollect, type CollectStats } from '../collect/index.js
 import type { ArticleRow } from '../collect/store.js';
 import { getState, type DB } from '../db/db.js';
 import {
+  addFeedback,
   cancelEdition,
   clearWarnings,
   deleteEdition,
+  deleteFeedback,
   dropItem,
   editItem,
   EditionError,
@@ -19,6 +21,7 @@ import {
   getItems,
   isPaused,
   listEditions,
+  listFeedback,
   pendingEdition,
   regenerateHook,
   saveDraft,
@@ -27,13 +30,14 @@ import {
   swapItem,
   toDraftItem,
   type EditionRow,
+  type FeedbackRow,
   type ItemRow,
 } from '../edition/service.js';
 import { isAlreadyShared } from '../editorial/candidates.js';
 import { articlesById, composeDraft, isoWeekOf, type DraftDeps } from '../editorial/draft.js';
 import { compileBlacklist, lintHook, lintItems, type LintIssue } from '../editorial/lint.js';
 import { renderHeader, renderItemMessage } from '../editorial/render.js';
-import { MAX_BODY_NEWS, MAX_BODY_RUBRIQUE, MAX_HOOK, MAX_TITLE, type Link } from '../editorial/types.js';
+import { MAX_BODY_NEWS, MAX_BODY_RUBRIQUE, MAX_HOOK, MAX_TITLE, type Link, type Section } from '../editorial/types.js';
 import { SECTION_LABEL } from '../editorial/write.js';
 import { scoredItems, tagScores } from '../feedback/scoring.js';
 import { parseChatExport, recordSharedLinks, sharedUrlSet } from '../group/shared-links.js';
@@ -41,11 +45,24 @@ import type { LlmClient } from '../llm/index.js';
 import { log } from '../logger.js';
 import { fromDbDate, toDbDate, type Clock } from '../util/clock.js';
 import type { FetchLike, Resolver } from '../util/http.js';
-import { extLink, html, layout, Raw, waFormat } from './html.js';
+import { getAsset } from './assets.js';
+import {
+  checkCredentials,
+  createSession,
+  deleteSession,
+  getSession,
+  LoginLimiter,
+  purgeSessions,
+  SESSION_COOKIE,
+  SESSION_DAYS,
+  type Session,
+} from './auth.js';
+import { extLink, html, layout, loginPage, pageHead, Raw, waFormat } from './html.js';
 
 export const DEFAULT_UI_PORT = 8787;
 /** Un export de discussion de plusieurs années tient largement dans 20 Mo. */
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_LOGIN_BODY = 4 * 1024;
 
 export interface UiDeps {
   db: DB;
@@ -59,6 +76,7 @@ export interface UiDeps {
 
 interface Job {
   label: string;
+  by: string;
   startedAt: DateTime;
   finishedAt?: DateTime;
   ok?: boolean;
@@ -72,9 +90,9 @@ export class JobRunner {
 
   constructor(private readonly clock: Clock) {}
 
-  start(label: string, fn: () => Promise<string>): boolean {
+  start(label: string, by: string, fn: () => Promise<string>): boolean {
     if (this.running) return false;
-    const job: Job = { label, startedAt: this.clock.now() };
+    const job: Job = { label, by, startedAt: this.clock.now() };
     this.running = job;
     void (async () => {
       try {
@@ -113,52 +131,84 @@ interface Ctx {
   req: IncomingMessage;
   res: ServerResponse;
   url: URL;
-  nonce: string;
+  /** Requête arrivée par le lien public (tunnel HTTPS). */
+  isPublic: boolean;
   form: URLSearchParams;
+  session?: Session;
+  token?: string;
 }
 
 export interface UiServer {
   server: Server;
   jobs: JobRunner;
-  csrf: string;
-  /** Hôtes acceptés dans l'en-tête Host (protection contre le DNS rebinding). */
+  /** Hôte local accepté (127.0.0.1:port, localhost:port), en HTTP. */
   allowHost: (host: string) => void;
+  /** Hôte du lien public (tunnel), en HTTPS. */
+  allowPublicHost: (host: string) => void;
+}
+
+const SECTION_COLOR: Record<Section, 'red' | 'blue' | 'yellow'> = { news: 'red', repo: 'blue', paper: 'yellow' };
+
+function parseCookies(header: string | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const part of (header ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+/** Destination après connexion : un chemin local uniquement (pas de redirection ouverte). */
+function safeNext(raw: string | null): string {
+  return raw && /^\/(?![/\\])[^\s]*$/.test(raw) && !raw.startsWith('/login') ? raw : '/';
 }
 
 export function createUiServer(deps: UiDeps): UiServer {
   const { db, config, clock } = deps;
   const zone = config.env.TIMEZONE;
   const jobs = new JobRunner(clock);
-  const csrf = randomBytes(24).toString('base64url');
-  const allowedHosts = new Set<string>();
+  const localHosts = new Set<string>();
+  const publicHosts = new Set<string>();
+  const limiter = new LoginLimiter();
   const blacklist = compileBlacklist(config.blacklist);
+  const dryRun = config.env.DRY_RUN;
 
   const draftDeps = (): DraftDeps => ({ db, config, llm: deps.llm(), clock, fetch: deps.fetch, resolve: deps.resolve });
   const now = () => clock.now();
   const fmt = (iso: string | null | undefined, f = 'dd/LL HH:mm') => (iso ? fromDbDate(iso, zone).setLocale('fr').toFormat(f) : '');
-  const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
 
-  function post(action: string, label: string, opts: { cls?: string; confirm?: string; job?: boolean; fields?: Record<string, string | number>; disabled?: boolean } = {}): Raw {
-    const fields = Object.entries(opts.fields ?? {}).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`);
-    return html`<form class="inline" method="post" action="${action}" ${opts.confirm ? html`data-confirm="${opts.confirm}"` : ''}>${csrfField}${fields}<button class="${opts.cls ?? ''}" ${opts.job ? new Raw('data-job') : ''} ${opts.disabled ? new Raw('disabled') : ''}>${label}</button></form>`;
+  function csrfField(ctx: Ctx): Raw {
+    return html`<input type="hidden" name="csrf" value="${ctx.session?.csrf ?? ''}">`;
   }
 
-  function banner(): Raw {
-    const dry = config.env.DRY_RUN;
-    return html`<span class="pill ${dry ? '' : 'live'}" title="${dry ? "Mode test : le bot n'envoie rien dans le groupe" : 'Mode réel'}">${dry ? 'DRY_RUN · rien n’est envoyé' : 'MODE RÉEL'}</span>`;
+  function post(
+    ctx: Ctx,
+    action: string,
+    label: string,
+    opts: { cls?: string; confirm?: string; job?: boolean; fields?: Record<string, string | number>; disabled?: boolean; title?: string } = {},
+  ): Raw {
+    const fields = Object.entries(opts.fields ?? {}).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`);
+    // Un bouton désactivé pour une autre raison ne doit pas être réactivé par le suivi des tâches.
+    const job = opts.job && !opts.disabled ? new Raw('data-job') : '';
+    return html`<form class="inline" method="post" action="${action}" ${opts.confirm ? html`data-confirm="${opts.confirm}"` : ''}>${csrfField(ctx)}${fields}<button class="btn btn--sm ${opts.cls ?? ''}" ${job} ${opts.disabled ? new Raw('disabled') : ''} ${opts.title ? html`title="${opts.title}"` : ''}>${label}</button></form>`;
   }
 
   function page(ctx: Ctx, title: string, active: string, body: Raw): void {
     const flash = { ok: ctx.url.searchParams.get('ok') ?? undefined, err: ctx.url.searchParams.get('err') ?? undefined };
-    send(ctx.res, 200, layout({ title, nonce: ctx.nonce, active, banner: banner(), flash }, body), ctx.nonce);
+    const logout = html`<form class="inline" method="post" action="/logout">${csrfField(ctx)}<button class="btn btn--ghost btn--sm">Déconnexion</button></form>`;
+    send(ctx, 200, layout({ title, active, user: ctx.session?.user, logout, dryRun, flash }, body));
   }
 
-  function redirect(ctx: Ctx, to: string, msg?: { ok?: string; err?: string }): void {
+  function redirect(ctx: Ctx, to: string, msg?: { ok?: string; err?: string }, cookies: string[] = []): void {
     const u = new URL(to, 'http://x');
     if (msg?.ok) u.searchParams.set('ok', msg.ok);
     if (msg?.err) u.searchParams.set('err', msg.err);
-    ctx.res.writeHead(303, { Location: u.pathname + u.search });
+    ctx.res.writeHead(303, { Location: u.pathname + u.search + u.hash, ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
     ctx.res.end();
+  }
+
+  function sessionCookie(ctx: Ctx, value: string, maxAge: number): string {
+    return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${ctx.isPublic ? '; Secure' : ''}`;
   }
 
   // --- Pages -------------------------------------------------------------------
@@ -179,70 +229,86 @@ export function createUiServer(deps: UiDeps): UiServer {
       const llm = deps.llm();
       llmInfo = html`${llm.provider} · tri ${llm.modelFor('shortlist')} · rédaction ${llm.modelFor('writer')} · relecture ${llm.modelFor('critic')}`;
     } catch (err) {
-      llmInfo = html`<span class="flash err">${(err as Error).message}</span>`;
+      llmInfo = html`indisponible : ${(err as Error).message}`;
     }
     const tags = tagScores(scoredItems(db, config.weights, toDbDate(now().minus({ weeks: 12 }))))
       .sort((a, b) => b.smoothed - a.smoothed)
       .slice(0, 12);
     const paused = isPaused(db);
-
-    const editionCard = current
-      ? html`<b>${current.status === 'awaiting_validation' ? 'à valider' : current.status}</b><span><a href="/edition?id=${current.id}">Édition ${week}</a></span>`
-      : html`<b>aucune</b><span>Édition ${week}</span>`;
+    const feedbackCount = current ? listFeedback(db, current.id).length : 0;
+    const statusLabel = (s: string) => ({ awaiting_validation: 'à valider', published: 'publiée', cancelled: 'annulée', expired: 'expirée' })[s] ?? s;
 
     page(
       ctx,
       'Tableau de bord',
       '/',
-      html`<h1>Tableau de bord</h1>
-<div class="grid">
-  <div class="card stat"><b>${total}</b><span>articles en base (${counts.map((c) => `${c.feed} ${c.n}`).join(', ') || 'vide'})</span></div>
-  <div class="card stat"><b>${lastCollect ? fmt(lastCollect) : 'jamais'}</b><span>dernière collecte${lastCollect && isCollectDue(db, now(), zone) ? ' · à refaire' : ''}</span></div>
-  <div class="card stat">${editionCard}</div>
-  <div class="card stat"><b>${sharedCount}</b><span><a href="/shared">liens déjà partagés dans le groupe</a></span></div>
-  <div class="card stat"><b>${paused ? 'en pause' : 'actif'}</b><span>génération automatique du lundi</span></div>
-  <div class="card stat"><b>non branché</b><span>WhatsApp (jalon 3)</span></div>
+      html`${pageHead(`Semaine ${week.slice(-2)} · ${now().setLocale('fr').toFormat('d LLLL yyyy')}`, 'Tableau de bord', {
+        color: 'blue',
+        lede: current
+          ? html`L'édition de la semaine est <b>${statusLabel(current.status)}</b>${feedbackCount ? html`, avec ${feedbackCount} avis du bureau` : ''}. <a href="/edition?id=${current.id}">L'ouvrir</a>`
+          : 'Pas encore d’édition cette semaine. Le bot la prépare le lundi matin, ou tout de suite avec le bouton ci-dessous.',
+      })}
+<div class="stats">
+  <div class="stat"><span class="kicker">Articles en base</span><b>${total}</b><span class="small soft">${counts.map((c) => `${c.feed} ${c.n}`).join(' · ') || 'vide'}</span></div>
+  <div class="stat"><span class="kicker">Dernière collecte</span><b>${lastCollect ? fmt(lastCollect, 'dd/LL HH:mm') : 'jamais'}</b><span class="small soft">${lastCollect && isCollectDue(db, now(), zone) ? 'à refaire' : 'à jour'}</span></div>
+  <div class="stat"><span class="kicker">Édition ${week}</span><b>${current ? statusLabel(current.status) : 'aucune'}</b><span class="small soft">${current ? html`<a href="/edition?id=${current.id}">ouvrir le brouillon →</a>` : 'pas de brouillon'}</span></div>
+  <div class="stat"><span class="kicker">Liens du groupe</span><b>${sharedCount}</b><span class="small soft"><a href="/shared">déjà partagés à la main →</a></span></div>
+  <div class="stat"><span class="kicker">Bot</span><b>${paused ? 'en pause' : 'actif'}</b><span class="small soft">brouillon automatique du lundi</span></div>
+  <div class="stat"><span class="kicker">WhatsApp</span><b>non branché</b><span class="small soft">arrive au jalon 3</span></div>
 </div>
-<div class="card"><div class="row">
-  ${post('/collect', 'Collecter maintenant', { cls: 'primary', job: true })}
+<div class="row mt">
   ${current && current.status !== 'published'
-    ? post('/draft', 'Supprimer et régénérer le brouillon', { job: true, fields: { replace: 1 }, confirm: `Supprimer l'édition ${week} (${current.status}) et en générer une nouvelle ?` })
+    ? post(ctx, '/draft', 'Supprimer et régénérer le brouillon', { cls: 'btn--ghost', job: true, fields: { replace: 1 }, confirm: `Supprimer l'édition ${week} et en générer une nouvelle ? Les avis du bureau sur cette édition seront perdus.` })
     : current
       ? ''
-      : post('/draft', 'Générer le brouillon de la semaine', { cls: 'primary', job: true })}
-  ${paused ? post('/resume', 'Reprendre') : post('/pause', 'Mettre en pause')}
+      : post(ctx, '/draft', 'Générer le brouillon de la semaine', { job: true })}
+  ${post(ctx, '/collect', 'Collecter maintenant', { cls: 'btn--ghost', job: true })}
+  ${paused ? post(ctx, '/resume', 'Reprendre', { cls: 'btn--ghost' }) : post(ctx, '/pause', 'Mettre en pause', { cls: 'btn--ghost' })}
 </div>
-<p class="small muted">Modèles : ${llmInfo}. La génération d'un brouillon prend plusieurs minutes avec le palier gratuit de Gemini.</p></div>
+<p class="small muted mt">Modèles : ${llmInfo}. Un brouillon prend plusieurs minutes avec l'offre gratuite de Gemini.</p>
 
-<h2>Tâches récentes</h2>
-<div class="card">${
+<h2 class="section-title"><span class="swatch bg-ink"></span>Tâches récentes</h2>
+<div class="sheet">${
         jobs.history.length
-          ? html`<table><tr><th>Tâche</th><th>Début</th><th>Durée</th><th>Résultat</th></tr>${jobs.history.map(
+          ? html`<div class="table-wrap"><table><tr><th>Tâche</th><th>Par</th><th>Début</th><th class="num">Durée</th><th>Résultat</th></tr>${jobs.history.map(
               (j) =>
-                html`<tr><td>${j.label}</td><td>${j.startedAt.toFormat('HH:mm:ss')}</td><td class="num">${Math.round(j.finishedAt!.diff(j.startedAt, 'seconds').seconds)} s</td><td>${j.ok ? '✅' : '❌'} ${j.message}</td></tr>`,
-            )}</table>`
-          : html`<span class="muted small">Aucune tâche lancée depuis le démarrage de l'interface.</span>`
+                html`<tr><td>${j.label}</td><td class="mono">${j.by}</td><td class="mono">${j.startedAt.toFormat('HH:mm:ss')}</td><td class="num mono">${Math.round(j.finishedAt!.diff(j.startedAt, 'seconds').seconds)} s</td><td>${j.ok ? '' : html`<span class="tag tag--solid">échec</span> `}${j.message}</td></tr>`,
+            )}</table></div>`
+          : html`<p class="small muted">Aucune tâche lancée depuis le démarrage de l'interface.</p>`
       }</div>
 
-<h2>Sources</h2>
-<div class="card"><table><tr><th>Source</th><th>Type</th><th class="num">Priorité</th><th>Dernière collecte</th><th class="num">Articles 7 j</th></tr>
+<h2 class="section-title"><span class="swatch bg-ink"></span>Sources <span class="count">${config.sources.length}</span></h2>
+<div class="sheet"><div class="table-wrap"><table><tr><th>Source</th><th>Type</th><th class="num">Priorité</th><th>Dernière collecte</th><th class="num">Articles 7 j</th></tr>
 ${config.sources.map(
   (s) =>
-    html`<tr><td>${s.id}${s.enabled ? '' : html` <span class="tag">désactivée</span>`}</td><td>${s.type}</td><td class="num">${s.priority}</td><td>${fmt(getState(db, `last_collect_at:${s.id}`)) || html`<span class="muted">jamais</span>`}</td><td class="num">${perSource.get(s.id) ?? 0}</td></tr>`,
-)}</table></div>
+    html`<tr><td>${s.id}${s.enabled ? '' : html` <span class="tag">désactivée</span>`}</td><td class="mono">${s.type}</td><td class="num mono">${s.priority}</td><td class="mono">${fmt(getState(db, `last_collect_at:${s.id}`)) || html`<span class="muted">jamais</span>`}</td><td class="num mono">${perSource.get(s.id) ?? 0}</td></tr>`,
+)}</table></div></div>
 
-<h2>Goût du groupe (12 semaines)</h2>
-<div class="card">${
+<h2 class="section-title"><span class="swatch bg-ink"></span>Goût du groupe <span class="count">12 semaines</span></h2>
+<div class="sheet">${
         tags.length
-          ? html`<table><tr><th>Tag</th><th class="num">Items</th><th class="num">Score lissé</th></tr>${tags.map((t) => html`<tr><td>${t.dimension} : ${t.value}</td><td class="num">${t.n}</td><td class="num">${t.smoothed.toFixed(2)}</td></tr>`)}</table>`
-          : html`<span class="muted small">Pas encore de réactions : les scores apparaîtront après les premières publications.</span>`
+          ? html`<div class="table-wrap"><table><tr><th>Tag</th><th class="num">Items</th><th class="num">Score lissé</th></tr>${tags.map((t) => html`<tr><td>${t.dimension} · ${t.value}</td><td class="num mono">${t.n}</td><td class="num mono">${t.smoothed.toFixed(2)}</td></tr>`)}</table></div>`
+          : html`<p class="small muted">Pas encore de réactions : les scores apparaîtront après les premières publications.</p>`
       }</div>`,
     );
   }
 
   function issuesFor(issues: LintIssue[], target: number | 'hook'): Raw {
     const mine = issues.filter((i) => i.target === target);
-    return mine.length ? html`<div class="warn">${mine.map((i) => html`<div>⚠ ${i.message}</div>`)}</div>` : html``;
+    return mine.length ? html`<div class="note note--warn mt">${mine.map((i) => html`<div>${i.message}</div>`)}</div>` : html``;
+  }
+
+  function feedbackBlock(ctx: Ctx, e: EditionRow, list: FeedbackRow[], position: number | null): Raw {
+    const mine = list.filter((f) => f.item_position === position);
+    const base = `/edition/${e.id}`;
+    return html`<div class="feedback"><p class="kicker">Avis du bureau${mine.length ? html` · ${mine.length}` : ''}</p>
+${mine.map(
+  (f) => html`<div class="fb"><span class="fb__who">${f.author}</span><span class="fb__text">${f.text}</span>
+${f.author === ctx.session?.user ? html`<form class="inline" method="post" action="${base}/feedback/delete" data-confirm="Retirer cet avis ?">${csrfField(ctx)}<input type="hidden" name="fid" value="${f.id}"><button class="fb__del" title="Retirer mon avis">retirer</button></form>` : html`<span class="mono muted small">${fmt(f.created_at, 'dd/LL')}</span>`}</div>`,
+)}
+<form class="fb-form" method="post" action="${base}/feedback">${csrfField(ctx)}${position === null ? '' : html`<input type="hidden" name="pos" value="${position}">`}
+<textarea class="grow" name="text" maxlength="2000" required placeholder="${position === null ? 'Ton avis sur l’édition : le ton, le choix des sujets, l’accroche…' : 'Ton avis sur cet item'}"></textarea>
+<button class="btn btn--ghost btn--sm">Envoyer</button></form></div>`;
   }
 
   function editionPage(ctx: Ctx): void {
@@ -251,9 +317,12 @@ ${config.sources.map(
     if (!e) {
       page(
         ctx,
-        'Édition en cours',
+        'Édition',
         '/edition',
-        html`<h1>Édition en cours</h1><div class="card"><p>Aucune édition en attente pour ${isoWeekOf(now())}.</p>${post('/draft', 'Générer le brouillon de la semaine', { cls: 'primary', job: true })}</div>`,
+        html`${pageHead(`Semaine ${isoWeekOf(now()).slice(-2)}`, 'Pas encore d’édition', {
+          color: 'red',
+          lede: 'Le bot prépare le brouillon le lundi matin. Tu peux aussi le lancer maintenant : compte plusieurs minutes.',
+        })}${post(ctx, '/draft', 'Générer le brouillon de la semaine', { job: true })}`,
       );
       return;
     }
@@ -263,12 +332,14 @@ ${config.sources.map(
     const issues = [...lintItems(items, blacklist), ...lintHook(e.hook ?? '', blacklist)];
     const warnings = editionWarnings(e);
     const skipped = editionSkipped(e);
+    const feedback = listFeedback(db, e.id);
     const weekStart = DateTime.fromISO(`${e.iso_week}-1`, { zone });
     const sources = articlesById(db, [...new Set(rows.flatMap((r) => JSON.parse(r.article_ids) as number[]))]);
     const pool = db.prepare('SELECT section, COUNT(*) AS n FROM swap_pool WHERE edition_id = ? AND used = 0 GROUP BY section').all(e.id) as { section: string; n: number }[];
     const poolLeft = new Map(pool.map((p) => [p.section, p.n]));
     const newsCount = rows.filter((r) => r.section === 'news').length;
     const base = `/edition/${e.id}`;
+    const statusLabel = { awaiting_validation: 'À valider', published: 'Publiée', cancelled: 'Annulée', expired: 'Expirée' }[e.status];
 
     const itemCard = (r: ItemRow, i: number) => {
       const it = items[i]!;
@@ -276,67 +347,73 @@ ${config.sources.map(
       const links = JSON.parse(r.links) as Link[];
       const ids = JSON.parse(r.article_ids) as number[];
       const canDrop = r.section !== 'news' || newsCount > config.env.MIN_NEWS;
-      return html`<div class="card" id="item-${r.position}">
-<div class="row between"><div><b>${r.position}. ${SECTION_LABEL[r.section]}</b>
-<span class="tag ${r.slot}">${r.slot}</span><span class="tag">${r.theme}</span><span class="tag">${r.kind}</span></div>
+      const left = poolLeft.get(r.section) ?? 0;
+      return html`<article class="sheet" id="item-${r.position}">
+<div class="item__head"><div class="row"><span class="item__num">${String(r.position).padStart(2, '0')}</span>
+<span class="kicker"><span class="swatch bg-${SECTION_COLOR[r.section]}"></span>${SECTION_LABEL[r.section]}</span>
+${r.slot === 'explore' ? html`<span class="tag tag--explore">explore</span>` : ''}<span class="tag">${r.theme}</span><span class="tag">${r.kind}</span></div>
 ${editable
-  ? html`<div class="row">${post(`${base}/swap`, 'Remplacer', { job: true, fields: { pos: r.position }, disabled: !poolLeft.get(r.section), confirm: `Remplacer l'item ${r.position} par le prochain candidat de la réserve (${poolLeft.get(r.section) ?? 0} restant) ? Le texte sera réécrit par le modèle.` })}
-${post(`${base}/drop`, 'Retirer', { cls: 'danger', fields: { pos: r.position }, disabled: !canDrop, confirm: `Retirer l'item ${r.position} ?` })}</div>`
+  ? html`<div class="row">${post(ctx, `${base}/swap`, left ? `Remplacer · ${left} en réserve` : 'Réserve vide', { cls: 'btn--ghost', job: true, fields: { pos: r.position }, disabled: !left, confirm: `Remplacer l'item ${r.position} par le prochain candidat de la réserve (${left} restant) ? Le texte sera réécrit par le modèle.` })}
+${post(ctx, `${base}/drop`, 'Retirer', { cls: 'btn--danger', fields: { pos: r.position }, disabled: !canDrop, title: canDrop ? undefined : `il faut garder au moins ${config.env.MIN_NEWS} news`, confirm: `Retirer l'item ${r.position} ?` })}</div>`
   : ''}</div>
 <div class="item"><div>
 ${editable
-  ? html`<form method="post" action="${base}/item">${csrfField}<input type="hidden" name="pos" value="${r.position}">
-<label class="small muted">Titre <span class="count" data-count-for="t${r.position}" data-max="${MAX_TITLE}"></span></label>
-<input type="text" id="t${r.position}" name="title" value="${r.title}">
-<label class="small muted">Texte <span class="count" data-count-for="b${r.position}" data-max="${max}"></span></label>
-<textarea id="b${r.position}" name="body" rows="8">${r.body}</textarea>
-<div class="row mt"><button class="primary">Enregistrer</button><span class="small muted">Vos corrections servent d'exemples de style aux prochaines éditions.</span></div></form>`
-  : html`<p><b>${r.title}</b></p><p>${r.body}</p>`}
+  ? html`<form method="post" action="${base}/item">${csrfField(ctx)}<input type="hidden" name="pos" value="${r.position}">
+<label class="field"><span>Titre <i class="count" data-count-for="t${r.position}" data-max="${MAX_TITLE}"></i></span><input type="text" id="t${r.position}" name="title" value="${r.title}"></label>
+<label class="field"><span>Texte <i class="count" data-count-for="b${r.position}" data-max="${max}"></i></span><textarea id="b${r.position}" name="body" rows="9">${r.body}</textarea></label>
+<div class="row mt"><button class="btn btn--sm">Enregistrer</button><span class="small muted">Tes corrections servent d'exemples de style aux prochaines éditions.</span></div></form>`
+  : html`<p class="item__title">${r.title}</p><p class="mt">${r.body}</p>`}
 ${issuesFor(issues, i)}
-</div><div>
-<div class="small muted">Aperçu WhatsApp</div><div class="wa">${waFormat(renderItemMessage(it))}</div>
-<details class="mt"><summary>Angle, liens et sources</summary>
-<p class="small"><b>Angle :</b> ${r.angle}</p>
-<p class="small">${links.map((l) => html`${l.label} : ${extLink(l.url)}<br>`)}</p>
-<p class="small">Sources : ${ids.map((id) => {
+<details><summary>Angle, liens et sources</summary><div>
+<p><span class="kicker">Angle</span><br>${r.angle}</p>
+<p><span class="kicker">Liens publiés</span><br>${links.map((l) => html`${l.label} · ${extLink(l.url)}<br>`)}</p>
+<p><span class="kicker">Sources</span><br>${ids.map((id) => {
         const a = sources.get(id);
-        return a ? html`${extLink(a.url, a.title)} <span class="muted">(${a.source_id})</span><br>` : html`#${id} (purgé)<br>`;
-      })}</p></details>
-</div></div></div>`;
+        return a ? html`${extLink(a.url, a.title)} <span class="muted mono">${a.source_id}</span><br>` : html`#${id} (purgé)<br>`;
+      })}</p></div></details>
+</div><div><p class="kicker mb">Aperçu WhatsApp</p><div class="phone"><div class="wa">${waFormat(renderItemMessage(it))}</div></div></div></div>
+${feedbackBlock(ctx, e, feedback, r.position)}
+</article>`;
     };
 
     page(
       ctx,
       `Édition ${e.iso_week}`,
       '/edition',
-      html`<h1>Édition ${e.iso_week} <span class="tag">${e.status}</span></h1>
-<p class="muted small">Créée le ${fmt(e.created_at, "dd/LL 'à' HH:mm")}${e.published_at ? ` · publiée le ${fmt(e.published_at, "dd/LL 'à' HH:mm")}` : ''} · ${rows.length} items · réserve : ${['news', 'repo', 'paper'].map((s) => `${s} ${poolLeft.get(s) ?? 0}`).join(', ')}</p>
+      html`${pageHead(`${statusLabel} · ${e.iso_week}`, `Tech News · ${weekStart.setLocale('fr').toFormat("'semaine du' d LLLL")}`, {
+        color: e.status === 'awaiting_validation' ? 'yellow' : e.status === 'published' ? 'blue' : 'ink',
+        lede: html`${rows.length} items, préparés le ${fmt(e.created_at, "d LLLL 'à' HH'h'mm")}${e.published_at ? `, publiés le ${fmt(e.published_at, "d LLLL 'à' HH'h'mm")}` : ''}. Réserve pour les remplacements : ${(['news', 'repo', 'paper'] as const).map((s) => `${poolLeft.get(s) ?? 0} ${s}`).join(', ')}.`,
+      })}
 ${warnings.length
-  ? html`<div class="warn mb"><b>Avertissements de génération</b><ul>${warnings.map((w) => html`<li>${w}</li>`)}</ul>${editable ? post(`${base}/warnings/clear`, 'Marquer comme relus') : ''}</div>`
+  ? html`<div class="note note--warn mb"><b>Points à vérifier signalés pendant la génération</b><ul>${warnings.map((w) => html`<li>${w}</li>`)}</ul>${editable ? html`<div class="mt">${post(ctx, `${base}/warnings/clear`, 'Marquer comme vus', { cls: 'btn--ghost' })}</div>` : ''}</div>`
   : ''}
-${skipped.length ? html`<div class="card small">${skipped.map((s) => html`<div>Rubrique sautée : <b>${SECTION_LABEL[s.section]}</b> : ${s.reason}</div>`)}</div>` : ''}
+${skipped.length ? html`<p class="small soft mb">${skipped.map((s) => html`<span class="tag">${SECTION_LABEL[s.section]} sautée</span> ${s.reason}<br>`)}</p>` : ''}
 
-<div class="card"><b>Accroche</b>
+<section class="sheet">
+<p class="kicker"><span class="swatch bg-ink"></span>Accroche</p>
 ${editable
-  ? html`<form method="post" action="${base}/hook" class="row mt">${csrfField}<input type="text" id="hook" name="text" value="${e.hook ?? ''}" class="grow"><span class="count" data-count-for="hook" data-max="${MAX_HOOK}"></span><button class="primary">Enregistrer</button></form>
-<div class="row mt">${post(`${base}/hook/regenerate`, "Régénérer l'accroche", { job: true })}</div>`
-  : html`<p>${e.hook}</p>`}
-${issuesFor(issues, 'hook')}</div>
+  ? html`<form id="hook-form" method="post" action="${base}/hook">${csrfField(ctx)}<label class="field"><span>Première ligne du message d'en-tête <i class="count" data-count-for="hook" data-max="${MAX_HOOK}"></i></span><input type="text" id="hook" name="text" value="${e.hook ?? ''}"></label></form>
+<div class="row mt"><button class="btn btn--sm" form="hook-form">Enregistrer</button>${post(ctx, `${base}/hook/regenerate`, 'Régénérer avec le modèle', { cls: 'btn--ghost', job: true })}</div>`
+  : html`<p class="item__title mt">${e.hook}</p>`}
+${issuesFor(issues, 'hook')}
+${feedbackBlock(ctx, e, feedback, null)}
+</section>
 
-${rows.map(itemCard)}
+<h2 class="section-title"><span class="swatch bg-ink"></span>Items <span class="count">${rows.length}</span></h2>
+<div class="stack">${rows.map(itemCard)}</div>
 
-<h2>Aperçu de la publication</h2>
-<div class="card"><div class="wa">${waFormat(renderHeader(weekStart, e.hook ?? ''))}</div>
-${items.map((it) => html`<div class="wa mt">${waFormat(renderItemMessage(it))}</div>`)}</div>
+<h2 class="section-title"><span class="swatch bg-ink"></span>Aperçu de la publication</h2>
+<div class="phone"><div class="wa">${waFormat(renderHeader(weekStart, e.hook ?? ''))}</div>
+${items.map((it) => html`<div class="wa">${waFormat(renderItemMessage(it))}</div>`)}</div>
 
 ${editable
-  ? html`<div class="card row">
-<button class="primary" disabled title="La publication passe par WhatsApp (jalon 3) : le bureau valide par ok en DM.">Publier dans le groupe</button>
-${post(`${base}/cancel`, "Annuler l'édition de la semaine", { cls: 'danger', confirm: `Annuler l'édition ${e.iso_week} ? Rien ne sera publié cette semaine.` })}
-${post(`${base}/delete`, 'Supprimer (pour régénérer)', { cls: 'danger', confirm: `Supprimer définitivement l'édition ${e.iso_week} ? Les corrections de style déjà faites sont gardées.` })}
-</div><p class="small muted">La publication n'est pas encore branchée : elle arrive avec WhatsApp (jalon 3), après validation du bureau.</p>`
+  ? html`<div class="row mt">
+<button class="btn" disabled title="La publication passe par WhatsApp (jalon 3) : le bureau valide par ok en DM.">Publier dans le groupe</button>
+${post(ctx, `${base}/cancel`, "Annuler l'édition de la semaine", { cls: 'btn--danger', confirm: `Annuler l'édition ${e.iso_week} ? Rien ne sera publié cette semaine.` })}
+${post(ctx, `${base}/delete`, 'Supprimer pour régénérer', { cls: 'btn--danger', confirm: `Supprimer définitivement l'édition ${e.iso_week} et ses avis ? Les corrections de style déjà faites sont gardées.` })}
+</div><p class="small muted mt">La publication arrive avec WhatsApp (jalon 3), après validation du bureau.</p>`
   : e.status !== 'published'
-    ? html`<div class="card row">${post(`${base}/delete`, 'Supprimer (pour régénérer)', { cls: 'danger', confirm: `Supprimer l'édition ${e.iso_week} ?` })}</div>`
+    ? html`<div class="row mt">${post(ctx, `${base}/delete`, 'Supprimer pour régénérer', { cls: 'btn--danger', confirm: `Supprimer l'édition ${e.iso_week} ?` })}</div>`
     : ''}`,
     );
   }
@@ -350,13 +427,13 @@ ${post(`${base}/delete`, 'Supprimer (pour régénérer)', { cls: 'danger', confi
       ctx,
       'Historique',
       '/editions',
-      html`<h1>Historique des éditions</h1><div class="card">${
+      html`${pageHead('Archives', 'Historique des éditions', { color: 'ink' })}<div class="sheet">${
         list.length
-          ? html`<table><tr><th>Semaine</th><th>Statut</th><th>Créée</th><th>Publiée</th><th class="num">Items</th><th>Accroche</th></tr>${list.map(
-              (e: EditionRow) =>
-                html`<tr><td><a href="/edition?id=${e.id}">${e.iso_week}</a></td><td>${e.status}</td><td>${fmt(e.created_at)}</td><td>${fmt(e.published_at)}</td><td class="num">${counts.get(e.id) ?? 0}</td><td class="small">${e.hook}</td></tr>`,
-            )}</table>`
-          : html`<span class="muted">Aucune édition pour l'instant.</span>`
+          ? html`<div class="table-wrap"><table><tr><th>Semaine</th><th>Statut</th><th>Créée</th><th>Publiée</th><th class="num">Items</th><th>Accroche</th></tr>${list.map(
+              (e) =>
+                html`<tr><td><a href="/edition?id=${e.id}">${e.iso_week}</a></td><td><span class="tag">${e.status}</span></td><td class="mono">${fmt(e.created_at)}</td><td class="mono">${fmt(e.published_at)}</td><td class="num mono">${counts.get(e.id) ?? 0}</td><td class="small">${e.hook}</td></tr>`,
+            )}</table></div>`
+          : html`<p class="muted">Aucune édition pour l'instant.</p>`
       }</div>`,
     );
   }
@@ -390,26 +467,27 @@ ${post(`${base}/delete`, 'Supprimer (pour régénérer)', { cls: 'danger', confi
     }
     const signals = (a: ArticleRow) =>
       [a.hn_points != null ? `HN ${a.hn_points} · ${a.hn_comments ?? 0} com.` : '', a.upvotes != null ? `HF ${a.upvotes}` : '', a.stars != null ? `★ ${a.stars}` : ''].filter(Boolean).join(' · ');
+    const opt = (value: string | number, label: string | number, selected: boolean) => html`<option value="${value}" ${selected ? new Raw('selected') : ''}>${label}</option>`;
 
     page(
       ctx,
       'Articles',
       '/articles',
-      html`<h1>Articles collectés</h1>
-<form class="card row" method="get" action="/articles">
-<input type="search" name="q" value="${q}" placeholder="Rechercher dans les titres, extraits, URL" class="grow">
-<select name="feed" class="auto"><option value="">Tous les flux</option>${['news', 'paper', 'repo'].map((f) => html`<option value="${f}" ${f === feed ? new Raw('selected') : ''}>${f}</option>`)}</select>
-<select name="source" class="auto"><option value="">Toutes les sources</option>${config.sources.map((s) => html`<option value="${s.id}" ${s.id === source ? new Raw('selected') : ''}>${s.id}</option>`)}</select>
-<select name="days" class="auto">${[3, 7, 14, 30, 60].map((d) => html`<option value="${d}" ${d === days ? new Raw('selected') : ''}>${d} jours</option>`)}</select>
-<button>Filtrer</button></form>
-<div class="card"><p class="small muted">${rows.length}${rows.length === 300 ? ' premiers' : ''} articles.</p>
-<table><tr><th>Date</th><th>Titre</th><th>Source</th><th>Signaux</th><th>État</th></tr>
+      html`${pageHead('Collecte', 'Articles collectés', { color: 'red', lede: 'Tout ce que le bot a ramassé, avant le tri. Les articles déjà partagés dans le groupe ne seront pas proposés.' })}
+<form class="sheet filters mb" method="get" action="/articles">
+<label class="field grow"><span>Recherche</span><input type="search" name="q" value="${q}" placeholder="titre, extrait, URL"></label>
+<label class="field"><span>Flux</span><select name="feed">${opt('', 'Tous', !feed)}${['news', 'paper', 'repo'].map((f) => opt(f, f, f === feed))}</select></label>
+<label class="field"><span>Source</span><select name="source">${opt('', 'Toutes', !source)}${config.sources.map((s) => opt(s.id, s.id, s.id === source))}</select></label>
+<label class="field"><span>Période</span><select name="days">${[3, 7, 14, 30, 60].map((d) => opt(d, `${d} jours`, d === days))}</select></label>
+<button class="btn btn--sm">Filtrer</button></form>
+<div class="sheet"><p class="kicker mb">${rows.length}${rows.length === 300 ? ' premiers' : ''} articles</p>
+<div class="table-wrap"><table><tr><th>Date</th><th>Titre</th><th>Source</th><th>Signaux</th><th></th></tr>
 ${rows.map(
   (a) =>
-    html`<tr><td class="small">${fmt(a.published_at, 'dd/LL')}</td><td>${extLink(a.url, a.title)}${a.hn_url && a.hn_url !== a.url ? html` · ${extLink(a.hn_url, 'HN')}` : ''}</td><td class="small">${a.source_id}<br><span class="muted">${a.feed}</span></td><td class="small">${signals(a)}</td><td class="small">${
-      isAlreadyShared(a, shared) ? html`<span class="tag">déjà partagé</span>` : ''
+    html`<tr><td class="mono">${fmt(a.published_at, 'dd/LL')}</td><td>${extLink(a.url, a.title)}${a.hn_url && a.hn_url !== a.url ? html` · ${extLink(a.hn_url, 'HN')}` : ''}</td><td class="small">${a.source_id}<br><span class="muted mono">${a.feed}</span></td><td class="small mono">${signals(a)}</td><td>${
+      isAlreadyShared(a, shared) ? html`<span class="tag tag--yellow">déjà partagé</span> ` : ''
     }${usedIn.has(a.id) ? html`<span class="tag">${usedIn.get(a.id)}</span>` : ''}</td></tr>`,
-)}</table></div>`,
+)}</table></div></div>`,
     );
   }
 
@@ -421,40 +499,76 @@ ${rows.map(
       origin: string;
       page_title: string | null;
     }[];
+    const originLabel = (o: string) => ({ import: 'importés depuis un export', whatsapp: 'vus par le bot', bot: 'publiés par le bot' })[o] ?? o;
     page(
       ctx,
       'Liens du groupe',
       '/shared',
-      html`<h1>Liens déjà partagés dans le groupe</h1>
-<p class="muted">Le bot écarte de ses brouillons tout article dont le lien (ou la discussion HN, ou le repo associé) a déjà été posté dans le groupe, et signale au modèle les sujets partagés ces 60 derniers jours pour qu'il évite la même histoire publiée ailleurs.
-Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur ni le texte des messages.</p>
-<div class="grid">${byOrigin.map((o) => html`<div class="card stat"><b>${o.n}</b><span>${o.origin === 'import' ? 'importés depuis un export' : o.origin === 'whatsapp' ? 'vus par le bot sur WhatsApp' : o.origin === 'bot' ? 'publiés par le bot' : o.origin}</span></div>`)}</div>
-
-<h2>Importer l'historique du groupe</h2>
-<div class="card"><p class="small">Dans WhatsApp : ouvrir le groupe Tech News › ⋮ › Plus › Exporter la discussion › <b>Sans médias</b>. Puis choisir le fichier .txt ici (ou coller son contenu). Seuls les liens et leurs dates sont extraits ; le fichier n'est pas conservé.</p>
-<form method="post" action="/shared/import">${csrfField}
-<input type="file" accept=".txt,text/plain" data-into="chat" class="mb">
-<textarea id="chat" name="text" placeholder="04/12/2026 15:14 - Nom : https://…" rows="6"></textarea>
-<div class="row mt"><button class="primary">Importer les liens</button></div></form></div>
-
-<h2>Ajouter un lien à la main</h2>
-<form class="card row" method="post" action="/shared/add">${csrfField}<input type="text" name="url" placeholder="https://…" class="grow"><button>Ajouter</button></form>
-
-<h2>Derniers liens</h2>
-<div class="card">${
+      html`${pageHead('Anti-doublon', 'Liens déjà partagés', {
+        color: 'yellow',
+        lede: 'Le bot ne repropose jamais un lien déjà posté dans le groupe, ni la même histoire sous une autre URL. On ne garde que l’URL, la date et le titre public de la page : ni l’auteur, ni le texte du message.',
+      })}
+${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div class="stat"><span class="kicker">${originLabel(o.origin)}</span><b>${o.n}</b></div>`)}</div>` : ''}
+<div class="item">
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Importer l'historique du groupe</p>
+<p class="small soft mt">Dans WhatsApp : groupe Tech News › Plus › Exporter la discussion › <b>Sans médias</b>. Choisis le fichier .txt (ou colle son contenu). Seuls les liens et leurs dates sont extraits ; le fichier n'est pas gardé.</p>
+<form method="post" action="/shared/import">${csrfField(ctx)}
+<input class="mt" type="file" accept=".txt,text/plain" data-into="chat">
+<label class="field"><span>Contenu de l'export</span><textarea class="boxed" id="chat" name="text" placeholder="04/12/2026 15:14 - Nom : https://…" rows="5"></textarea></label>
+<div class="row mt"><button class="btn btn--sm">Importer les liens</button></div></form></section>
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Ajouter un lien à la main</p>
+<form method="post" action="/shared/add">${csrfField(ctx)}<label class="field"><span>URL</span><input type="text" name="url" placeholder="https://…"></label>
+<div class="row mt"><button class="btn btn--ghost btn--sm">Ajouter</button></div></form></section>
+</div>
+<h2 class="section-title"><span class="swatch bg-ink"></span>Derniers liens <span class="count">${rows.length}</span></h2>
+<div class="sheet">${
         rows.length
-          ? html`<table><tr><th>Date</th><th>Lien</th><th>Origine</th></tr>${rows.map(
-              (r) => html`<tr><td class="small">${fmt(r.first_shared_at, 'dd/LL/yy')}</td><td>${extLink(r.url, r.page_title || r.url)}</td><td class="small">${r.origin}</td></tr>`,
-            )}</table>`
-          : html`<span class="muted">Aucun lien pour l'instant : importez un export de la discussion.</span>`
+          ? html`<div class="table-wrap"><table><tr><th>Date</th><th>Lien</th><th>Origine</th></tr>${rows.map(
+              (r) => html`<tr><td class="mono">${fmt(r.first_shared_at, 'dd/LL/yy')}</td><td>${extLink(r.url, r.page_title || r.url)}</td><td class="small mono">${r.origin}</td></tr>`,
+            )}</table></div>`
+          : html`<p class="muted">Aucun lien pour l'instant : importe un export de la discussion.</p>`
       }</div>`,
     );
+  }
+
+  // --- Connexion ---------------------------------------------------------------
+
+  function clientIp(ctx: Ctx): string {
+    // Derrière le tunnel Cloudflare, l'adresse réelle est dans CF-Connecting-IP ; le serveur
+    // n'écoute que sur 127.0.0.1, donc seul le tunnel (ou la machine elle-même) peut l'envoyer.
+    const cf = ctx.req.headers['cf-connecting-ip'];
+    return (ctx.isPublic && typeof cf === 'string' ? cf : ctx.req.socket.remoteAddress) ?? 'inconnue';
+  }
+
+  async function login(ctx: Ctx): Promise<void> {
+    ctx.form = new URLSearchParams(await readBody(ctx.req, MAX_LOGIN_BODY));
+    const user = (ctx.form.get('user') ?? '').trim().toLowerCase().slice(0, 64);
+    const password = ctx.form.get('password') ?? '';
+    const next = safeNext(ctx.form.get('next'));
+    const ip = clientIp(ctx);
+    const t = Date.now();
+    const wait = limiter.retryAfter(ip, user, t);
+    if (wait) {
+      log.warn({ ip, user }, 'interface : connexion bloquée (trop de tentatives)');
+      return send(ctx, 429, loginPage({ next, user, dryRun, error: `Trop de tentatives. Réessaie dans ${Math.ceil(wait / 60)} min.` }));
+    }
+    if (!(await checkCredentials(db, user, password))) {
+      limiter.fail(ip, user, t);
+      log.warn({ ip, user }, 'interface : échec de connexion');
+      return send(ctx, 401, loginPage({ next, user, dryRun, error: 'Nom ou mot de passe incorrect.' }));
+    }
+    limiter.succeed(ip);
+    const n = now();
+    purgeSessions(db, toDbDate(n));
+    const { token } = createSession(db, user, toDbDate(n), toDbDate(n.plus({ days: SESSION_DAYS })));
+    log.info({ ip, user, public: ctx.isPublic }, 'interface : connexion');
+    redirect(ctx, next, undefined, [sessionCookie(ctx, token, SESSION_DAYS * 86400)]);
   }
 
   // --- Actions -----------------------------------------------------------------
 
   function startJob(ctx: Ctx, label: string, back: string, fn: () => Promise<string>): void {
-    if (jobs.start(label, fn)) redirect(ctx, back, { ok: `${label} : lancé. La page se met à jour à la fin.` });
+    if (jobs.start(label, ctx.session!.user, fn)) redirect(ctx, back, { ok: `${label} : lancé. La page se met à jour à la fin.` });
     else redirect(ctx, back, { err: `Une tâche est déjà en cours (${jobs.running?.label}).` });
   }
 
@@ -479,7 +593,7 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
       if (old) deleteEdition(db, old.id);
       saveDraft(db, draft, toDbDate(now()));
     })();
-    return `brouillon ${week} prêt : ${draft.items.length} items, ${draft.warnings.length} avertissement(s)`;
+    return `brouillon ${week} prêt : ${draft.items.length} items, ${draft.warnings.length} point(s) à vérifier`;
   }
 
   function editionAction(ctx: Ctx, id: number, action: string): void {
@@ -487,16 +601,27 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
     const pos = Number(f.get('pos'));
     const back = `/edition?id=${id}`;
     const nowIso = toDbDate(now());
+    const user = ctx.session!.user;
     switch (action) {
       case 'item': {
         const changed = editItem(db, id, pos, { title: f.get('title') ?? undefined, body: f.get('body') ?? undefined }, nowIso);
+        if (changed) log.info({ user, edition: id, item: pos }, 'interface : item modifié');
         return redirect(ctx, `${back}#item-${pos}`, { ok: changed ? `Item ${pos} enregistré.` : 'Aucune modification.' });
       }
       case 'hook':
         setHook(db, id, f.get('text') ?? '');
         return redirect(ctx, back, { ok: 'Accroche enregistrée.' });
+      case 'feedback': {
+        const position = f.has('pos') ? pos : null;
+        addFeedback(db, id, position, user, f.get('text') ?? '', nowIso);
+        return redirect(ctx, position === null ? back : `${back}#item-${position}`, { ok: 'Avis envoyé.' });
+      }
+      case 'feedback/delete':
+        deleteFeedback(db, Number(f.get('fid')), user);
+        return redirect(ctx, back, { ok: 'Avis retiré.' });
       case 'drop':
         dropItem(db, id, pos, config.env.MIN_NEWS);
+        log.info({ user, edition: id, item: pos }, 'interface : item retiré');
         return startJob(ctx, `Item ${pos} retiré, nouvelle accroche`, back, async () => {
           await regenerateHook(draftDeps(), id);
           return 'accroche régénérée';
@@ -507,15 +632,17 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
           return `item ${pos} remplacé, accroche régénérée`;
         });
       case 'hook/regenerate':
-        return startJob(ctx, "Nouvelle accroche", back, async () => `accroche : ${await regenerateHook(draftDeps(), id)}`);
+        return startJob(ctx, 'Nouvelle accroche', back, async () => `accroche : ${await regenerateHook(draftDeps(), id)}`);
       case 'warnings/clear':
         clearWarnings(db, id);
         return redirect(ctx, back);
       case 'cancel':
         cancelEdition(db, id);
+        log.info({ user, edition: id }, 'interface : édition annulée');
         return redirect(ctx, back, { ok: 'Édition annulée : rien ne sera publié cette semaine.' });
       case 'delete':
         deleteEdition(db, id);
+        log.info({ user, edition: id }, 'interface : édition supprimée');
         return redirect(ctx, '/', { ok: 'Édition supprimée.' });
       default:
         throw new HttpFail(404, 'action inconnue');
@@ -525,6 +652,37 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
   async function handle(ctx: Ctx): Promise<void> {
     const { req, url } = ctx;
     const path = url.pathname;
+
+    if (req.method === 'GET' && path.startsWith('/assets/')) {
+      const asset = getAsset(path);
+      if (!asset) throw new HttpFail(404, 'fichier introuvable');
+      ctx.res.writeHead(200, { 'Content-Type': asset.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      ctx.res.end(asset.body);
+      return;
+    }
+
+    // Toute requête qui modifie quelque chose doit venir de l'interface elle-même.
+    if (req.method === 'POST') {
+      const origin = req.headers.origin;
+      const expected = `${ctx.isPublic ? 'https' : 'http'}://${req.headers.host}`;
+      if (origin && origin !== expected) throw new HttpFail(403, 'origine refusée');
+    }
+
+    if (path === '/login') {
+      if (req.method === 'GET') return send(ctx, 200, loginPage({ next: safeNext(url.searchParams.get('next')), dryRun }));
+      if (req.method === 'POST') return login(ctx);
+      throw new HttpFail(405, 'méthode non autorisée');
+    }
+
+    const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
+    ctx.token = token;
+    ctx.session = getSession(db, token, toDbDate(now()));
+    if (!ctx.session) {
+      if (path === '/status.json') throw new HttpFail(401, 'non connecté');
+      if (req.method === 'GET') return redirect(ctx, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+      throw new HttpFail(401, 'session expirée : reconnecte-toi');
+    }
+
     if (req.method === 'GET') {
       if (path === '/') return dashboard(ctx);
       if (path === '/edition') return editionPage(ctx);
@@ -546,15 +704,16 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
     }
     if (req.method !== 'POST') throw new HttpFail(405, 'méthode non autorisée');
 
-    // Formulaire : jeton CSRF et origine vérifiés avant toute action.
-    const origin = req.headers.origin;
-    if (origin && origin !== `http://${req.headers.host}`) throw new HttpFail(403, 'origine refusée');
-    ctx.form = new URLSearchParams(await readBody(req));
-    const token = Buffer.from(ctx.form.get('csrf') ?? '');
-    const expected = Buffer.from(csrf);
-    if (token.length !== expected.length || !timingSafeEqual(token, expected)) throw new HttpFail(403, 'jeton de formulaire invalide : rechargez la page');
+    ctx.form = new URLSearchParams(await readBody(req, MAX_BODY_BYTES));
+    const got = Buffer.from(ctx.form.get('csrf') ?? '');
+    const expected = Buffer.from(ctx.session.csrf);
+    if (got.length !== expected.length || !timingSafeEqual(got, expected)) throw new HttpFail(403, 'jeton de formulaire invalide : recharge la page');
 
     try {
+      if (path === '/logout') {
+        deleteSession(db, ctx.token);
+        return redirect(ctx, '/login', undefined, [sessionCookie(ctx, '', 0)]);
+      }
       if (path === '/collect') return startJob(ctx, 'Collecte', '/', collectJob);
       if (path === '/draft') {
         const replace = ctx.form.get('replace') === '1';
@@ -562,6 +721,7 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
       }
       if (path === '/pause' || path === '/resume') {
         setPaused(db, path === '/pause');
+        log.info({ user: ctx.session.user }, `interface : ${path === '/pause' ? 'pause' : 'reprise'}`);
         return redirect(ctx, '/', { ok: path === '/pause' ? 'Bot en pause : pas de brouillon automatique.' : 'Bot actif.' });
       }
       if (path === '/shared/import') {
@@ -588,50 +748,58 @@ Seuls l'URL, la date et le titre public de la page sont conservés : ni l'auteur
   }
 
   const server = createServer((req, res) => {
-    const nonce = randomBytes(16).toString('base64');
     const host = req.headers.host ?? '';
-    if (!allowedHosts.has(host)) {
+    const isPublic = publicHosts.has(host);
+    if (!isPublic && !localHosts.has(host)) {
       res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Hôte non autorisé.');
       return;
     }
-    const ctx: Ctx = { req, res, url: new URL(req.url ?? '/', `http://${host}`), nonce, form: new URLSearchParams() };
+    const ctx: Ctx = { req, res, url: new URL(req.url ?? '/', `http://${host}`), isPublic, form: new URLSearchParams() };
     handle(ctx).catch((err: unknown) => {
       const status = err instanceof HttpFail ? err.status : 500;
       if (status === 500) log.error({ err }, 'interface : erreur');
       if (res.headersSent) return res.end();
+      if (status === 401 && ctx.url.pathname === '/status.json') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end('{"error":"non connecté"}');
+      }
       const msg = err instanceof HttpFail ? err.message : 'erreur interne (voir les logs)';
-      send(res, status, layout({ title: 'Erreur', nonce, active: '', banner: banner() }, html`<h1>Erreur ${status}</h1><p>${msg}</p><p><a href="/">Retour</a></p>`), nonce);
+      send(ctx, status, layout({ title: 'Erreur', active: '', dryRun, user: ctx.session?.user }, html`${pageHead(`Erreur ${status}`, msg, { color: 'red' })}<a class="btn btn--sm" href="/">Retour au tableau de bord</a>`));
     });
   });
 
-  return { server, jobs, csrf, allowHost: (h) => allowedHosts.add(h) };
+  return { server, jobs, allowHost: (h) => localHosts.add(h), allowPublicHost: (h) => publicHosts.add(h) };
 }
 
-function send(res: ServerResponse, status: number, body: string, nonce: string): void {
-  res.writeHead(status, {
+function send(ctx: Ctx, status: number, body: string): void {
+  ctx.res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy':
+      "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'X-Robots-Tag': 'noindex, nofollow',
     // same-origin : avec no-referrer, le navigateur envoie "Origin: null" sur les formulaires.
     'Referrer-Policy': 'same-origin',
+    ...(ctx.isPublic ? { 'Strict-Transport-Security': 'max-age=86400' } : {}),
   });
-  res.end(body);
+  ctx.res.end(body);
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage, max: number): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new HttpFail(413, 'formulaire trop volumineux (20 Mo au plus)');
+    if (size > max) throw new HttpFail(413, 'formulaire trop volumineux');
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Démarre l'interface sur 127.0.0.1 uniquement : elle n'est pas joignable depuis le réseau. */
+/** Démarre l'interface sur 127.0.0.1 uniquement. Le lien public passe par un tunnel (voir ui-public.ts). */
 export async function startUi(deps: UiDeps, port = DEFAULT_UI_PORT): Promise<UiServer> {
   const ui = createUiServer(deps);
   await new Promise<void>((resolve, reject) => {
@@ -642,4 +810,3 @@ export async function startUi(deps: UiDeps, port = DEFAULT_UI_PORT): Promise<UiS
   for (const h of ['127.0.0.1', 'localhost']) ui.allowHost(`${h}:${actual}`);
   return ui;
 }
-

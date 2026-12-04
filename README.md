@@ -19,11 +19,22 @@ Pendant la phase de test, tout est gratuit : le LLM par défaut est Gemini via l
 
 ## Interface du bureau
 
+Un compte par membre du bureau (le mot de passe est généré et affiché une seule fois) :
+
 ```bash
-npm run ui   # http://127.0.0.1:8787
+npm run cli -- ui-user add <nom>
 ```
 
-Tableau de bord (sources, collecte, pause), édition de la semaine (titres, textes, accroche, remplacer ou retirer un item, aperçu WhatsApp), historique, articles collectés, et liens déjà partagés dans le groupe. L'interface n'écoute que sur la machine locale et n'envoie rien sur WhatsApp.
+Puis, au choix :
+
+```bash
+npm run ui          # sur cette machine : http://127.0.0.1:8787
+npm run ui:public   # lien public https://….trycloudflare.com pour le reste du bureau
+```
+
+`ui:public` demande [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Le lien change à chaque lancement et ne marche que tant que la commande tourne (et que la machine est allumée). Toutes les pages demandent une connexion.
+
+On y trouve le tableau de bord (sources, collecte, pause), l'édition de la semaine (titres, textes, accroche, remplacer ou retirer un item, aperçu WhatsApp, avis du bureau par item), l'historique, les articles collectés et les liens déjà partagés dans le groupe. L'interface n'envoie rien sur WhatsApp.
 
 Pour que le bot ne repropose pas un lien déjà posté à la main dans le groupe, importez l'historique : dans WhatsApp, groupe Tech News › Exporter la discussion › Sans médias, puis « Liens du groupe » dans l'interface (ou `npm run cli -- import-chat export.txt`). Seuls les liens et leurs dates sont conservés.
 

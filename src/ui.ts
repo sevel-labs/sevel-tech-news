@@ -2,6 +2,7 @@ import { loadConfig } from './config.js';
 import { openDb } from './db/db.js';
 import { createLlm, type LlmClient } from './llm/index.js';
 import { initLogger, log } from './logger.js';
+import { listUsers } from './ui/auth.js';
 import { DEFAULT_UI_PORT, startUi } from './ui/server.js';
 import { systemClock } from './util/clock.js';
 
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
   const ui = await startUi({ db, config, clock: systemClock(config.env.TIMEZONE), llm: () => (llm ??= createLlm(config)) }, port);
   const addr = ui.server.address() as { port: number };
   log.info(`Interface du bureau : http://127.0.0.1:${addr.port} (accessible depuis cette machine uniquement)`);
+  if (!listUsers(db).length) log.warn('Aucun compte pour se connecter : npm run cli -- ui-user add <nom>');
   const stop = () => {
     ui.server.close();
     db.close();

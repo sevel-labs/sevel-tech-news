@@ -146,3 +146,26 @@ describe('titre des rubriques', () => {
     expect(rubriqueTitle('Eureka, un agent qui cherche')).toBe('Eureka, un agent qui cherche');
   });
 });
+
+describe('avis du bureau', () => {
+  it('suivent leur item quand un item est retiré', async () => {
+    const { addFeedback, listFeedback, deleteFeedback } = await import('../src/edition/service.js');
+    const db = testDb();
+    const id = saveDraft(db, draft([item(1), item(2), item(3), item(4)]), NOW);
+    addFeedback(db, id, 2, 'alice', 'sur le 2', NOW);
+    addFeedback(db, id, 3, 'alice', 'sur le 3', NOW);
+    addFeedback(db, id, null, 'bob', 'général', NOW);
+    expect(() => addFeedback(db, id, 9, 'alice', 'x', NOW)).toThrow(/pas d'item 9/);
+    expect(() => addFeedback(db, id, null, 'alice', '   ', NOW)).toThrow(/avis vide/);
+    dropItem(db, id, 2, 3);
+    expect(listFeedback(db, id).map((f) => [f.item_position, f.text])).toEqual([
+      [null, 'sur le 2'],
+      [2, 'sur le 3'],
+      [null, 'général'],
+    ]);
+    const bob = listFeedback(db, id).find((f) => f.author === 'bob')!;
+    expect(() => deleteFeedback(db, bob.id, 'alice')).toThrow(EditionError);
+    deleteFeedback(db, bob.id, 'bob');
+    expect(listFeedback(db, id)).toHaveLength(2);
+  });
+});
