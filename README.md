@@ -32,9 +32,19 @@ npm run ui          # sur cette machine : http://127.0.0.1:8787
 npm run ui:public   # lien public https://….trycloudflare.com pour le reste du bureau
 ```
 
-`ui:public` demande [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Le lien change à chaque lancement et ne marche que tant que la commande tourne (et que la machine est allumée). Toutes les pages demandent une connexion.
+`ui:public` demande [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Sans configuration, le lien change à chaque lancement et ne marche que tant que la commande tourne (et que la machine est allumée). Pour une adresse fixe (par exemple `https://technews.sevel-labs.com`), créez un tunnel nommé dans Cloudflare et renseignez `CLOUDFLARE_TUNNEL_TOKEN` et `UI_PUBLIC_URL` dans `.env` : voir le guide d'administration. Toutes les pages demandent une connexion.
 
-On y trouve le tableau de bord (sources, collecte, pause), l'édition de la semaine (titres, textes, accroche, remplacer ou retirer un item, aperçu WhatsApp, avis du bureau par item), l'historique, les articles collectés et les liens déjà partagés dans le groupe. L'interface n'envoie rien sur WhatsApp.
+On y trouve :
+
+- le tableau de bord (sources, collecte, pause, notifications) ;
+- l'édition de la semaine : titres, textes, accroche, remplacer ou retirer un item, aperçu WhatsApp, avis du bureau par item, et validation (`VALIDATIONS_REQUIRED` membres, 1 par défaut ; toute correction remet les validations à zéro) ;
+- Ton : les avis du bureau résumés en consignes que le bot suit pour choisir, rédiger et écrire l'accroche (modifiables à la main) ;
+- Bilan : les chiffres du mois et un court texte récapitulatif à relire avant de le partager ;
+- l'historique, les articles collectés et les liens déjà partagés dans le groupe.
+
+L'interface n'envoie rien sur WhatsApp. Elle peut prévenir le bureau (brouillon prêt ou en échec, nouvel avis, édition validée) par [ntfy](https://ntfy.sh), par un webhook Discord ou Slack, ou sur le bureau de la machine : variables `NOTIFY_*` de `.env.example`. Les notifications ne contiennent qu'un titre court et le lien vers l'interface.
+
+Guides PDF : [installation et administration](docs/guides/guide-administration.pdf) et [prise en main pour le bureau](docs/guides/guide-bureau.pdf).
 
 Pour que le bot ne repropose pas un lien déjà posté à la main dans le groupe, importez l'historique : dans WhatsApp, groupe Tech News › Exporter la discussion › Sans médias, puis « Liens du groupe » dans l'interface (ou `npm run cli -- import-chat export.txt`). Seuls les liens et leurs dates sont conservés.
 

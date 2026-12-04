@@ -62,6 +62,8 @@ export interface LayoutOpts {
 const NAV: [string, string][] = [
   ['/', 'Tableau de bord'],
   ['/edition', 'Édition'],
+  ['/ton', 'Ton'],
+  ['/bilan', 'Bilan'],
   ['/editions', 'Historique'],
   ['/articles', 'Articles'],
   ['/shared', 'Liens du groupe'],

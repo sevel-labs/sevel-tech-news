@@ -3,7 +3,8 @@ import type { Config } from '../config.js';
 import type { ArticleRow } from '../collect/store.js';
 import { deleteState, getState, setState, type DB } from '../db/db.js';
 import { criticPass } from '../editorial/critic.js';
-import { articlesById, gatherSources, type Draft, type DraftDeps } from '../editorial/draft.js';
+import { articlesById, gatherSources, writingExamples, type Draft, type DraftDeps } from '../editorial/draft.js';
+import { getGuidance, renderGuidance } from '../editorial/guidance.js';
 import { isMeaningfulCorrection, recordStylePair } from '../editorial/examples.js';
 import { generateHook } from '../editorial/hook.js';
 import { compileBlacklist, formatIssue } from '../editorial/lint.js';
@@ -251,7 +252,7 @@ export function setPaused(db: DB, paused: boolean): void {
 export async function regenerateHook(deps: DraftDeps, editionId: number): Promise<string> {
   requireEditable(deps.db, editionId);
   const items = getItems(deps.db, editionId).map(toDraftItem);
-  const res = await generateHook(deps.llm, items, compileBlacklist(deps.config.blacklist));
+  const res = await generateHook(deps.llm, items, compileBlacklist(deps.config.blacklist), renderGuidance(getGuidance(deps.db), 'hook'));
   deps.db.prepare('UPDATE editions SET hook = ? WHERE id = ?').run(res.hook, editionId);
   appendWarnings(deps.db, editionId, res.issues.map(formatIssue));
   return res.hook;
@@ -316,8 +317,7 @@ export async function swapItem(deps: DraftDeps, editionId: number, position: num
 
   const { sources } = await gatherSources(deps, [selected]);
   const { writeItems } = await import('../editorial/write.js');
-  const { loadManualExamples, recentStylePairs, renderExamples } = await import('../editorial/examples.js');
-  const examples = renderExamples(loadManualExamples(`${config.paths.config}/examples.md`), recentStylePairs(db));
+  const examples = writingExamples(db, config);
   const [written] = await writeItems(llm, sources, examples);
   const critic = await criticPass(llm, [written!]);
 

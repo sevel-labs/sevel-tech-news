@@ -11,6 +11,7 @@ import { enrichSharedTitles, recentSharedTitles, sharedUrlSet } from '../group/s
 import { loadCandidates, recentPublishedTitles } from './candidates.js';
 import { criticPass, type CriticNote } from './critic.js';
 import { loadManualExamples, recentStylePairs, renderExamples } from './examples.js';
+import { GUIDANCE_WEEKS, getGuidance, refreshGuidance, renderGuidance } from './guidance.js';
 import { generateHook } from './hook.js';
 import { compileBlacklist, formatIssue } from './lint.js';
 import { lintAndFix } from './rewrite.js';
@@ -48,6 +49,13 @@ export interface DraftDeps {
   fetch?: FetchLike;
   /** Résolution DNS injectable (tests). */
   resolve?: Resolver;
+}
+
+/** Bloc {{EXAMPLES}} de la rédaction : exemples du bureau, corrections récentes et consignes tirées des avis. */
+export function writingExamples(db: DB, config: Config): string {
+  const examples = renderExamples(loadManualExamples(`${config.paths.config}/examples.md`), recentStylePairs(db));
+  const guidance = renderGuidance(getGuidance(db), 'write');
+  return guidance ? `${examples}\n\n${guidance}` : examples;
 }
 
 export function isoWeekOf(dt: DateTime): string {
@@ -114,11 +122,20 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
   };
 
   // Étape 2 : composition.
+  // Avis du bureau : consignes mises à jour si de nouveaux avis sont arrivés.
+  let guidance = getGuidance(db);
+  try {
+    guidance = (await refreshGuidance(db, llm, { sinceIso: toDbDate(now.minus({ weeks: GUIDANCE_WEEKS })), nowIso: toDbDate(now) })).guidance;
+  } catch (err) {
+    warnings.push(`consignes du bureau non mises à jour : ${(err as Error).message}`);
+  }
+
   const selection = await selectEdition(llm, {
     shortlists,
     taste: buildTasteContext(db, config.weights, now),
     recentTitles: recentPublishedTitles(db, toDbDate(now.minus({ weeks: 4 }))),
     sharedTitles: recentSharedTitles(db, sharedSince),
+    guidance: renderGuidance(guidance, 'select'),
     sharedUrls,
     minNews: config.env.MIN_NEWS,
     maxNews: config.env.MAX_NEWS,
@@ -128,7 +145,7 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
 
   // Étape 3 : texte complet puis rédaction.
   const gathered = await gatherSources(deps, selection.items);
-  const examples = renderExamples(loadManualExamples(`${config.paths.config}/examples.md`), recentStylePairs(db));
+  const examples = writingExamples(db, config);
   const written = await writeItems(llm, gathered.sources, examples);
 
   // Étape 4 : relecture anti-tics.
@@ -140,7 +157,7 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
   warnings.push(...fixed.remaining.map(formatIssue));
 
   // Étape 6 : accroche.
-  const hook = await generateHook(llm, fixed.items, blacklist);
+  const hook = await generateHook(llm, fixed.items, blacklist, renderGuidance(guidance, 'hook'));
   warnings.push(...hook.issues.map(formatIssue));
 
   return {

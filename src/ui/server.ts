@@ -4,7 +4,9 @@ import { DateTime } from 'luxon';
 import type { Config } from '../config.js';
 import { isCollectDue, runCollect, type CollectStats } from '../collect/index.js';
 import type { ArticleRow } from '../collect/store.js';
-import { getState, type DB } from '../db/db.js';
+import { deleteState, getState, type DB } from '../db/db.js';
+import { approvalStatus, approve, unapprove, type ApprovalStatus } from '../edition/approval.js';
+import { buildMonthReport, getReportText, MONTH_RE, saveReportText, writeReportText } from '../edition/report.js';
 import {
   addFeedback,
   cancelEdition,
@@ -35,6 +37,7 @@ import {
 } from '../edition/service.js';
 import { isAlreadyShared } from '../editorial/candidates.js';
 import { articlesById, composeDraft, isoWeekOf, type DraftDeps } from '../editorial/draft.js';
+import { getGuidance, GUIDANCE_WEEKS, MAX_RULES, parseRules, recentFeedback, refreshGuidance, saveGuidance } from '../editorial/guidance.js';
 import { compileBlacklist, lintHook, lintItems, type LintIssue } from '../editorial/lint.js';
 import { renderHeader, renderItemMessage } from '../editorial/render.js';
 import { MAX_BODY_NEWS, MAX_BODY_RUBRIQUE, MAX_HOOK, MAX_TITLE, type Link, type Section } from '../editorial/types.js';
@@ -43,8 +46,9 @@ import { scoredItems, tagScores } from '../feedback/scoring.js';
 import { parseChatExport, recordSharedLinks, sharedUrlSet } from '../group/shared-links.js';
 import type { LlmClient } from '../llm/index.js';
 import { log } from '../logger.js';
+import { createNotifier, publicBaseUrl, type Notice, type Notifier } from '../notify/index.js';
 import { fromDbDate, toDbDate, type Clock } from '../util/clock.js';
-import type { FetchLike, Resolver } from '../util/http.js';
+import { truncate, type FetchLike, type Resolver } from '../util/http.js';
 import { getAsset } from './assets.js';
 import {
   checkCredentials,
@@ -72,6 +76,8 @@ export interface UiDeps {
   llm: () => LlmClient;
   fetch?: FetchLike;
   resolve?: Resolver;
+  /** Par défaut : canaux configurés dans .env (ntfy, webhook, bureau). */
+  notifier?: Notifier;
 }
 
 interface Job {
@@ -186,6 +192,10 @@ export function createUiServer(deps: UiDeps): UiServer {
   const limiter = new LoginLimiter();
   const blacklist = compileBlacklist(config.blacklist);
   const dryRun = config.env.DRY_RUN;
+  const notifier = deps.notifier ?? createNotifier(db, config, { fetch: deps.fetch });
+  const required = config.env.VALIDATIONS_REQUIRED;
+  /** Les notifications partent en arrière-plan : un canal lent ne bloque jamais une page. */
+  const notify = (n: Notice) => void notifier.send(n).catch((err: unknown) => log.warn({ err }, 'notification'));
 
   const draftDeps = (): DraftDeps => ({ db, config, llm: deps.llm(), clock, fetch: deps.fetch, resolve: deps.resolve });
   const now = () => clock.now();
@@ -250,6 +260,8 @@ export function createUiServer(deps: UiDeps): UiServer {
       .slice(0, 12);
     const paused = isPaused(db);
     const feedbackCount = current ? listFeedback(db, current.id).length : 0;
+    const approval = current?.status === 'awaiting_validation' ? approvalStatus(db, current.id, required) : undefined;
+    const base = publicBaseUrl(db, config);
     const statusLabel = (s: string) => ({ awaiting_validation: 'à valider', published: 'publiée', cancelled: 'annulée', expired: 'expirée' })[s] ?? s;
 
     page(
@@ -267,6 +279,8 @@ export function createUiServer(deps: UiDeps): UiServer {
   <div class="stat"><span class="kicker">Dernière collecte</span><b>${lastCollect ? fmt(lastCollect, 'dd/LL HH:mm') : 'jamais'}</b><span class="small soft">${lastCollect && isCollectDue(db, now(), zone) ? 'à refaire' : 'à jour'}</span></div>
   <div class="stat"><span class="kicker">Édition ${week}</span><b>${current ? statusLabel(current.status) : 'aucune'}</b><span class="small soft">${current ? html`<a href="/edition?id=${current.id}">ouvrir le brouillon →</a>` : 'pas de brouillon'}</span></div>
   <div class="stat"><span class="kicker">Liens du groupe</span><b>${sharedCount}</b><span class="small soft"><a href="/shared">déjà partagés à la main →</a></span></div>
+  <div class="stat"><span class="kicker">Validation</span><b>${approval ? `${approval.valid} / ${approval.required}` : '—'}</b><span class="small soft">${approval ? (approval.ready ? 'prête à publier' : 'en attente du bureau') : 'rien à valider'}</span></div>
+  <div class="stat"><span class="kicker">Notifications</span><b>${notifier.channels.length ? notifier.channels.join(' · ') : 'aucune'}</b><span class="small soft">${notifier.channels.length ? html`<a href="#notif">tester →</a>` : 'voir le guide d’installation'}</span></div>
   <div class="stat"><span class="kicker">Bot</span><b>${paused ? 'en pause' : 'actif'}</b><span class="small soft">brouillon automatique du lundi</span></div>
   <div class="stat"><span class="kicker">WhatsApp</span><b>non branché</b><span class="small soft">arrive au jalon 3</span></div>
 </div>
@@ -280,6 +294,10 @@ export function createUiServer(deps: UiDeps): UiServer {
   ${paused ? post(ctx, '/resume', 'Reprendre', { cls: 'btn--ghost' }) : post(ctx, '/pause', 'Mettre en pause', { cls: 'btn--ghost' })}
 </div>
 <p class="small muted mt">Modèles : ${llmInfo}. Un brouillon prend plusieurs minutes avec l'offre gratuite de Gemini.</p>
+
+<h2 class="section-title" id="notif"><span class="swatch bg-ink"></span>Notifications</h2>
+<div class="sheet"><p class="small soft">Le bureau est prévenu quand un brouillon est prêt ou en échec, quand un avis arrive et quand l'édition est validée. Les notifications ne contiennent qu'un titre court et le lien vers l'interface${base ? html` (<span class="mono">${base}</span>)` : ' (lien absent : pas d’adresse publique connue)'}.</p>
+<div class="row mt">${post(ctx, '/notify/test', 'Envoyer une notification de test', { cls: 'btn--ghost', disabled: !notifier.channels.length, title: notifier.channels.length ? undefined : 'aucun canal configuré dans .env' })}</div></div>
 
 <h2 class="section-title"><span class="swatch bg-ink"></span>Tâches récentes</h2>
 <div class="sheet">${
@@ -353,7 +371,8 @@ ${f.author === ctx.session?.user ? html`<form class="inline" method="post" actio
     const poolLeft = new Map(pool.map((p) => [p.section, p.n]));
     const newsCount = rows.filter((r) => r.section === 'news').length;
     const base = `/edition/${e.id}`;
-    const statusLabel = { awaiting_validation: 'À valider', published: 'Publiée', cancelled: 'Annulée', expired: 'Expirée' }[e.status];
+    const approval = editable ? approvalStatus(db, e.id, required) : undefined;
+    const statusLabel = approval?.ready ? 'Prête à publier' : { awaiting_validation: 'À valider', published: 'Publiée', cancelled: 'Annulée', expired: 'Expirée' }[e.status];
 
     const itemCard = (r: ItemRow, i: number) => {
       const it = items[i]!;
@@ -420,15 +439,107 @@ ${feedbackBlock(ctx, e, feedback, null)}
 <div class="phone"><div class="wa">${waFormat(renderHeader(weekStart, e.hook ?? ''))}</div>
 ${items.map((it) => html`<div class="wa">${waFormat(renderItemMessage(it))}</div>`)}</div>
 
+${approval ? validationBlock(ctx, e, approval) : ''}
 ${editable
   ? html`<div class="row mt">
-<button class="btn" disabled title="La publication passe par WhatsApp (jalon 3) : le bureau valide par ok en DM.">Publier dans le groupe</button>
 ${post(ctx, `${base}/cancel`, "Annuler l'édition de la semaine", { cls: 'btn--danger', confirm: `Annuler l'édition ${e.iso_week} ? Rien ne sera publié cette semaine.` })}
 ${post(ctx, `${base}/delete`, 'Supprimer pour régénérer', { cls: 'btn--danger', confirm: `Supprimer définitivement l'édition ${e.iso_week} et ses avis ? Les corrections de style déjà faites sont gardées.` })}
-</div><p class="small muted mt">La publication arrive avec WhatsApp (jalon 3), après validation du bureau.</p>`
+</div>`
   : e.status !== 'published'
     ? html`<div class="row mt">${post(ctx, `${base}/delete`, 'Supprimer pour régénérer', { cls: 'btn--danger', confirm: `Supprimer l'édition ${e.iso_week} ?` })}</div>`
     : ''}`,
+    );
+  }
+
+  function validationBlock(ctx: Ctx, e: EditionRow, a: ApprovalStatus): Raw {
+    const base = `/edition/${e.id}`;
+    const me = a.approvals.find((x) => x.user === ctx.session?.user);
+    const color = a.ready ? 'blue' : 'yellow';
+    return html`<h2 class="section-title" id="validation"><span class="swatch bg-${color}"></span>Validation <span class="count">${a.valid} / ${a.required}</span></h2>
+<section class="sheet validation ${a.ready ? 'validation--ready' : ''}">
+<p class="item__title">${a.ready ? 'Prête à publier.' : `Il manque ${a.required - a.valid} validation${a.required - a.valid > 1 ? 's' : ''} du bureau.`}</p>
+<p class="small soft mt">Valider, c'est dire : j'ai relu cette version, elle peut partir telle quelle. Toute correction après coup (texte, accroche, remplacement) remet la validation à zéro. La publication dans le groupe arrivera avec WhatsApp (jalon 3).</p>
+${a.approvals.length
+  ? html`<ul class="approvals">${a.approvals.map((x) => html`<li><span class="mono">${x.user}</span> ${x.current ? html`<span class="tag tag--blue">valide</span>` : html`<span class="tag">version précédente</span>`} <span class="small muted mono">${fmt(x.createdAt, "dd/LL 'à' HH'h'mm")}</span></li>`)}</ul>`
+  : ''}
+<div class="row mt">${me?.current
+      ? post(ctx, `${base}/unapprove`, 'Retirer ma validation', { cls: 'btn--ghost' })
+      : post(ctx, `${base}/approve`, me ? 'Valider la nouvelle version' : 'Je valide cette version', { fields: { hash: a.hash } })}</div>
+</section>`;
+  }
+
+  function tonPage(ctx: Ctx): void {
+    const g = getGuidance(db);
+    const since = toDbDate(now().minus({ weeks: GUIDANCE_WEEKS }));
+    const feedback = recentFeedback(db, since).reverse();
+    page(
+      ctx,
+      'Ton',
+      '/ton',
+      html`${pageHead('Avis du bureau', 'Le ton de Tech News', {
+        color: 'red',
+        lede: `Vos avis sur les éditions sont résumés en ${MAX_RULES} consignes au plus, que le bot suit pour choisir les sujets, rédiger et écrire l’accroche. Le résumé se refait tout seul avant chaque brouillon quand de nouveaux avis sont arrivés, sauf si vous avez écrit les consignes à la main.`,
+      })}
+<div class="item">
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Consignes actuelles ${g ? html`<span class="tag">${g.source === 'manual' ? 'écrites à la main' : 'résumé automatique'}</span>` : ''}</p>
+${g?.rules.length
+  ? html`<ol class="rules">${g.rules.map((r) => html`<li>${r}</li>`)}</ol><p class="small muted mono">mises à jour le ${fmt(g.updatedAt, "d LLLL 'à' HH'h'mm")}${g.updatedBy ? ` par ${g.updatedBy}` : ''}</p>`
+  : html`<p class="small muted mt">Aucune consigne pour l'instant : donnez votre avis sur une édition, ou écrivez-les à droite.</p>`}
+<div class="row mt">${post(ctx, '/ton/refresh', 'Refaire le résumé depuis les avis', { cls: 'btn--ghost', job: true, disabled: !feedback.length, title: feedback.length ? undefined : 'aucun avis ces dernières semaines', confirm: g?.source === 'manual' ? 'Remplacer les consignes écrites à la main par un résumé automatique des avis ?' : undefined })}</div>
+</section>
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Écrire les consignes</p>
+<form method="post" action="/ton/save">${csrfField(ctx)}
+<label class="field"><span>Une consigne par ligne, ${MAX_RULES} au plus</span><textarea class="boxed" name="rules" rows="9" maxlength="3000" placeholder="Évite le jargon marketing.&#10;Une news sur deux maximum sur les LLM.">${(g?.rules ?? []).join('\n')}</textarea></label>
+<div class="row mt"><button class="btn btn--sm">Enregistrer</button><span class="small muted">Une version écrite à la main n'est plus résumée automatiquement. Vide le champ pour revenir au résumé automatique.</span></div></form></section>
+</div>
+<h2 class="section-title"><span class="swatch bg-ink"></span>Avis des ${GUIDANCE_WEEKS} dernières semaines <span class="count">${feedback.length}</span></h2>
+<div class="sheet">${
+        feedback.length
+          ? html`<div class="table-wrap"><table><tr><th>Semaine</th><th>Qui</th><th>Sur</th><th>Avis</th></tr>${feedback.map(
+              (f) => html`<tr><td class="mono">${f.week}</td><td class="mono">${f.author}</td><td class="small">${f.itemTitle ?? 'l’édition'}</td><td>${f.text}</td></tr>`,
+            )}</table></div>`
+          : html`<p class="small muted">Pas encore d'avis : ouvre une édition et laisse un avis sous un item ou sous l'accroche.</p>`
+      }</div>`,
+    );
+  }
+
+  function bilanPage(ctx: Ctx): void {
+    const raw = ctx.url.searchParams.get('month') ?? '';
+    const month = MONTH_RE.test(raw) ? raw : now().toFormat('yyyy-LL');
+    const r = buildMonthReport(db, month, zone, config.weights);
+    const text = getReportText(db, month);
+    const prev = DateTime.fromISO(`${month}-01`, { zone }).minus({ months: 1 }).toFormat('yyyy-LL');
+    const next = DateTime.fromISO(`${month}-01`, { zone }).plus({ months: 1 }).toFormat('yyyy-LL');
+    const isFuture = next > now().toFormat('yyyy-LL');
+    const articles = r.articles.reduce((s, a) => s + a.n, 0);
+    page(
+      ctx,
+      `Bilan ${r.label}`,
+      '/bilan',
+      html`${pageHead('Bilan mensuel', r.label.replace(/^./, (c) => c.toUpperCase()), {
+        color: 'blue',
+        lede: html`<a href="/bilan?month=${prev}">← mois précédent</a>${isFuture ? '' : html` · <a href="/bilan?month=${next}">mois suivant →</a>`}`,
+      })}
+<div class="stats">
+  <div class="stat"><span class="kicker">Éditions</span><b>${r.editions.total}</b><span class="small soft">${r.editions.published} publiées · ${r.editions.cancelled} annulées${r.editions.pending ? ` · ${r.editions.pending} en attente` : ''}</span></div>
+  <div class="stat"><span class="kicker">Items préparés</span><b>${r.itemsBySection.news + r.itemsBySection.repo + r.itemsBySection.paper}</b><span class="small soft">${r.itemsBySection.news} news · ${r.itemsBySection.repo} repos · ${r.itemsBySection.paper} papers</span></div>
+  <div class="stat"><span class="kicker">Réactions</span><b>${r.reactions}</b><span class="small soft">sur ${r.published} items publiés</span></div>
+  <div class="stat"><span class="kicker">Travail du bureau</span><b>${r.feedback + r.corrections}</b><span class="small soft">${r.feedback} avis · ${r.corrections} corrections · ${r.approvals} validations</span></div>
+  <div class="stat"><span class="kicker">Articles collectés</span><b>${articles}</b><span class="small soft">${r.articles.map((a) => `${a.feed} ${a.n}`).join(' · ') || 'aucun'}</span></div>
+  <div class="stat"><span class="kicker">Liens partagés à la main</span><b>${r.sharedLinks}</b><span class="small soft">écartés des brouillons</span></div>
+</div>
+<div class="item mt">
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Les plus appréciés</p>${
+        r.top.length
+          ? html`<ol class="rules">${r.top.map((t) => html`<li>${t.title} <span class="small muted mono">· ${SECTION_LABEL[t.section]} · score ${t.score}</span></li>`)}</ol>`
+          : html`<p class="small muted mt">Pas de réactions ce mois-ci : le classement arrive avec les publications WhatsApp.</p>`
+      }
+<p class="kicker mt"><span class="swatch bg-ink"></span>Thèmes les plus présents</p>
+<p class="mt">${r.themes.length ? r.themes.map((t) => html`<span class="tag">${t.theme} · ${t.n}</span> `) : html`<span class="small muted">aucun item ce mois-ci</span>`}</p></section>
+<section class="sheet"><p class="kicker"><span class="swatch bg-ink"></span>Texte du bilan</p>
+${text ? html`<p class="report-text mt">${text.text}</p><p class="small muted mono">rédigé le ${fmt(text.createdAt, "d LLLL 'à' HH'h'mm")} pour ${text.by}</p>` : html`<p class="small muted mt">Le modèle rédige un court texte à partir de ces chiffres seulement, à relire avant de le partager (message aux membres, post LinkedIn).</p>`}
+<div class="row mt">${post(ctx, '/bilan/write', text ? 'Réécrire le texte' : 'Rédiger le texte du bilan', { cls: text ? 'btn--ghost' : '', job: true, fields: { month }, disabled: !r.editions.total, title: r.editions.total ? undefined : 'aucune édition ce mois-ci' })}</div></section>
+</div>`,
     );
   }
 
@@ -607,6 +718,13 @@ ${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div c
       if (old) deleteEdition(db, old.id);
       saveDraft(db, draft, toDbDate(now()));
     })();
+    const e = getEditionByWeek(db, week)!;
+    notify({
+      title: `Tech News ${week} : brouillon prêt`,
+      body: `${draft.items.length} items à relire et valider${draft.warnings.length ? `, ${draft.warnings.length} point(s) à vérifier` : ''}.`,
+      path: `/edition?id=${e.id}`,
+      tags: ['newspaper'],
+    });
     return `brouillon ${week} prêt : ${draft.items.length} items, ${draft.warnings.length} point(s) à vérifier`;
   }
 
@@ -628,6 +746,7 @@ ${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div c
       case 'feedback': {
         const position = f.has('pos') ? pos : null;
         addFeedback(db, id, position, user, f.get('text') ?? '', nowIso);
+        notify({ title: `Tech News : avis de ${user}`, body: position === null ? "Nouvel avis sur l'édition." : `Nouvel avis sur l'item ${position}.`, path: `/edition?id=${id}`, priority: 'low', tags: ['speech_balloon'] });
         return redirect(ctx, position === null ? back : `${back}#item-${position}`, { ok: 'Avis envoyé.' });
       }
       case 'feedback/delete':
@@ -647,12 +766,26 @@ ${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div c
         });
       case 'hook/regenerate':
         return startJob(ctx, 'Nouvelle accroche', back, async () => `accroche : ${await regenerateHook(draftDeps(), id)}`);
+      case 'approve': {
+        const wasReady = approvalStatus(db, id, required).ready;
+        approve(db, id, user, f.get('hash') ?? '', nowIso);
+        const a = approvalStatus(db, id, required);
+        log.info({ user, edition: id }, 'interface : édition validée');
+        if (a.ready && !wasReady) {
+          notify({ title: `Tech News ${getEdition(db, id)!.iso_week} : prête à publier`, body: `Validée par ${a.approvals.filter((x) => x.current).map((x) => x.user).join(', ')}.`, path: `/edition?id=${id}`, tags: ['white_check_mark'] });
+        }
+        return redirect(ctx, `${back}#validation`, { ok: a.ready ? 'Validé : l’édition est prête à publier.' : `Validé (${a.valid} / ${a.required}).` });
+      }
+      case 'unapprove':
+        unapprove(db, id, user);
+        return redirect(ctx, `${back}#validation`, { ok: 'Validation retirée.' });
       case 'warnings/clear':
         clearWarnings(db, id);
         return redirect(ctx, back);
       case 'cancel':
         cancelEdition(db, id);
         log.info({ user, edition: id }, 'interface : édition annulée');
+        notify({ title: `Tech News ${getEdition(db, id)!.iso_week} : annulée`, body: `${user} a annulé l'édition de la semaine : rien ne sera publié.`, path: `/edition?id=${id}`, tags: ['no_entry'] });
         return redirect(ctx, back, { ok: 'Édition annulée : rien ne sera publié cette semaine.' });
       case 'delete':
         deleteEdition(db, id);
@@ -703,6 +836,8 @@ ${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div c
       if (path === '/editions') return editionsPage(ctx);
       if (path === '/articles') return articlesPage(ctx);
       if (path === '/shared') return sharedPage(ctx);
+      if (path === '/ton') return tonPage(ctx);
+      if (path === '/bilan') return bilanPage(ctx);
       if (path === '/status.json') {
         const r = jobs.running;
         const last = jobs.history[0];
@@ -731,12 +866,47 @@ ${byOrigin.length ? html`<div class="stats mb">${byOrigin.map((o) => html`<div c
       if (path === '/collect') return startJob(ctx, 'Collecte', '/', collectJob);
       if (path === '/draft') {
         const replace = ctx.form.get('replace') === '1';
-        return startJob(ctx, 'Génération du brouillon', '/edition', () => draftJob(replace));
+        return startJob(ctx, 'Génération du brouillon', '/edition', () =>
+          draftJob(replace).catch((err: unknown) => {
+            if (!(err instanceof EditionError)) notify({ title: 'Tech News : échec du brouillon', body: `La génération a échoué : ${truncate((err as Error).message, 200)}`, path: '/', priority: 'high', tags: ['warning'] });
+            throw err;
+          }),
+        );
       }
       if (path === '/pause' || path === '/resume') {
         setPaused(db, path === '/pause');
         log.info({ user: ctx.session.user }, `interface : ${path === '/pause' ? 'pause' : 'reprise'}`);
         return redirect(ctx, '/', { ok: path === '/pause' ? 'Bot en pause : pas de brouillon automatique.' : 'Bot actif.' });
+      }
+      if (path === '/ton/save') {
+        const rules = parseRules(ctx.form.get('rules') ?? '');
+        if (rules.length) saveGuidance(db, { rules, source: 'manual', updatedAt: toDbDate(now()), updatedBy: ctx.session.user });
+        else deleteState(db, 'style_guidance');
+        log.info({ user: ctx.session.user, rules: rules.length }, 'interface : consignes de ton modifiées');
+        return redirect(ctx, '/ton', { ok: rules.length ? `${rules.length} consigne(s) enregistrée(s).` : 'Consignes effacées : retour au résumé automatique.' });
+      }
+      if (path === '/ton/refresh') {
+        const user = ctx.session.user;
+        return startJob(ctx, 'Résumé des avis', '/ton', async () => {
+          const n = now();
+          const { guidance } = await refreshGuidance(db, deps.llm(), { sinceIso: toDbDate(n.minus({ weeks: GUIDANCE_WEEKS })), nowIso: toDbDate(n), force: true, by: user });
+          return `${guidance?.rules.length ?? 0} consigne(s)`;
+        });
+      }
+      if (path === '/bilan/write') {
+        const month = ctx.form.get('month') ?? '';
+        if (!MONTH_RE.test(month)) return redirect(ctx, '/bilan', { err: 'Mois invalide.' });
+        const user = ctx.session.user;
+        return startJob(ctx, `Texte du bilan ${month}`, `/bilan?month=${month}`, async () => {
+          const text = await writeReportText(deps.llm(), buildMonthReport(db, month, zone, config.weights));
+          saveReportText(db, month, { text, createdAt: toDbDate(now()), by: user });
+          return 'texte rédigé';
+        });
+      }
+      if (path === '/notify/test') {
+        const results = await notifier.send({ title: 'Tech News : test', body: `Notification de test envoyée par ${ctx.session.user}.`, path: '/', tags: ['bell'] });
+        const failed = results.filter((r) => !r.ok);
+        return redirect(ctx, '/#notif', failed.length ? { err: `Échec : ${failed.map((r) => `${r.channel} (${r.error})`).join(', ')}` } : { ok: `Envoyée : ${results.map((r) => r.channel).join(', ') || 'aucun canal'}.` });
       }
       if (path === '/shared/import') {
         const links = parseChatExport(ctx.form.get('text') ?? '', zone);

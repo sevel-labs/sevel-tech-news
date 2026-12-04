@@ -16,8 +16,8 @@ export interface HookResult {
  * Étape 6 : phrase d'accroche, générée à partir des items finaux, puis passée au lint.
  * Une seconde tentative est faite si le lint relève des problèmes.
  */
-export async function generateHook(llm: LlmClient, items: DraftItem[], blacklist: BlacklistRule[]): Promise<HookResult> {
-  const base = items.map((it, i) => `${i + 1}. [${SECTION_LABEL[it.section]}] ${it.title}\n${it.body}`).join('\n\n');
+export async function generateHook(llm: LlmClient, items: DraftItem[], blacklist: BlacklistRule[], guidance = ''): Promise<HookResult> {
+  const base = items.map((it, i) => `${i + 1}. [${SECTION_LABEL[it.section]}] ${it.title}\n${it.body}`).join('\n\n') + (guidance ? `\n\n${guidance}` : '');
   let prompt = `Items de l'édition :\n\n${base}`;
   let hook = '';
   let issues: LintIssue[] = [];

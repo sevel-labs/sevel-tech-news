@@ -24,6 +24,11 @@ const csv = (defaultValue = '') =>
         .filter(Boolean),
     );
 
+/** Variable vide dans .env = absente. */
+const blankToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+const optionalUrl = z.preprocess(blankToUndefined, z.url({ protocol: /^https?$/ }).optional());
+const optionalString = z.preprocess(blankToUndefined, z.string().optional());
+
 const EnvSchema = z
   .object({
     LLM_PROVIDER: z.enum(['anthropic', 'gemini']).default('gemini'),
@@ -58,6 +63,24 @@ const EnvSchema = z
     MIN_NEWS: z.coerce.number().int().min(1).default(3),
     MAX_NEWS: z.coerce.number().int().min(1).default(6),
     LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
+    // --- Interface et notifications ---
+    // Adresse publique fixe de l'interface (tunnel Cloudflare nommé), utilisée dans les notifications.
+    UI_PUBLIC_URL: optionalUrl,
+    // Jeton du tunnel Cloudflare nommé (tableau de bord Zero Trust). Absent : lien temporaire trycloudflare.
+    CLOUDFLARE_TUNNEL_TOKEN: optionalString,
+    // Nombre de membres du bureau qui doivent valider une édition avant qu'elle soit prête à publier.
+    VALIDATIONS_REQUIRED: z.coerce.number().int().min(1).max(5).default(1),
+    // Notification push via ntfy (https://ntfy.sh/<sujet-difficile-a-deviner> ou serveur perso).
+    NOTIFY_NTFY_URL: optionalUrl,
+    NOTIFY_NTFY_TOKEN: optionalString,
+    // Webhook entrant Discord ou Slack.
+    NOTIFY_WEBHOOK_URL: optionalUrl,
+    NOTIFY_WEBHOOK_FORMAT: z.enum(['discord', 'slack']).default('discord'),
+    // 1 = notification sur le bureau de la machine du bot (notify-send).
+    NOTIFY_DESKTOP: z
+      .string()
+      .default('0')
+      .transform((v) => v.trim() === '1'),
   })
   .refine((e) => e.MIN_NEWS <= e.MAX_NEWS, { message: 'MIN_NEWS doit être ≤ MAX_NEWS' });
 

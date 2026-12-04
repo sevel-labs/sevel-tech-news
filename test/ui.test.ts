@@ -1,7 +1,10 @@
 import { request } from 'node:http';
 import { DateTime } from 'luxon';
 import { afterEach, describe, expect, it } from 'vitest';
+import { approvalStatus } from '../src/edition/approval.js';
 import { getItems, listFeedback, saveDraft } from '../src/edition/service.js';
+import { getGuidance } from '../src/editorial/guidance.js';
+import type { Notice, Notifier } from '../src/notify/index.js';
 import type { Draft } from '../src/editorial/draft.js';
 import { esc, html, waFormat } from '../src/ui/html.js';
 import { setUser } from '../src/ui/auth.js';
@@ -74,17 +77,19 @@ afterEach(() => {
 
 const PASSWORD = 'mot-de-passe-de-test';
 
-async function setup() {
+async function setup(env: Record<string, string> = {}, llm = new MockLlm({})) {
   const db = testDb();
-  const config = testConfig();
+  const config = testConfig(env);
   await setUser(db, 'alice', PASSWORD, '2026-12-07T08:00:00.000Z');
-  ui = await startUi({ db, config, clock: clockAt('2026-12-07T10:00:00'), llm: () => new MockLlm({}) }, 0);
+  const sent: Notice[] = [];
+  const notifier: Notifier = { channels: ['test'], send: async (n) => (sent.push(n), [{ channel: 'test', ok: true }]) };
+  ui = await startUi({ db, config, clock: clockAt('2026-12-07T10:00:00'), llm: () => llm, notifier }, 0);
   const port = (ui.server.address() as { port: number }).port;
   const res = await call(port, 'POST', '/login', { form: { user: 'alice', password: PASSWORD, next: '/' } });
   const cookie = String(res.headers['set-cookie']).split(';')[0]!;
   const page = await call(port, 'GET', '/', { cookie });
   const csrf = page.body.match(/name="csrf" value="([^"]+)"/)![1]!;
-  return { db, port, csrf, cookie };
+  return { db, port, csrf, cookie, sent };
 }
 
 const loc = (res: Res) => decodeURIComponent(String(res.headers.location)).replace(/\+/g, ' ');
@@ -145,7 +150,7 @@ describe('interface du bureau', () => {
   it('affiche les pages avec une CSP stricte et les valeurs échappées', async () => {
     const { db, port, cookie } = await setup();
     saveDraft(db, DRAFT, '2026-12-07T08:00:00.000Z');
-    for (const path of ['/', '/edition', '/editions', '/articles?q=%25test', '/shared']) {
+    for (const path of ['/', '/edition', '/editions', '/articles?q=%25test', '/shared', '/ton', '/bilan', '/bilan?month=2026-12', '/bilan?month=<x>']) {
       const res = await call(port, 'GET', path, { cookie });
       expect(res.status, path).toBe(200);
       expect(String(res.headers['content-security-policy'])).toMatch(/default-src 'none'; style-src 'self'; script-src 'self'/);
@@ -189,6 +194,78 @@ describe('interface du bureau', () => {
     const res = await call(port, 'POST', `/edition/${id}/feedback/delete`, { cookie, form: { csrf, fid: String(bobId) } });
     expect(loc(res)).toMatch(/écrit par un autre membre/);
     expect(listFeedback(db, id)).toHaveLength(3);
+  });
+
+  it('validation : une version précise, caduque après correction, notifiée une fois prête', async () => {
+    const { db, port, csrf, cookie, sent } = await setup({ VALIDATIONS_REQUIRED: '2' });
+    const id = saveDraft(db, DRAFT, '2026-12-07T08:00:00.000Z');
+    const hash = approvalStatus(db, id, 2).hash;
+    expect((await call(port, 'GET', `/edition?id=${id}`, { cookie })).body).toContain('Il manque 2 validations');
+
+    // Une page ouverte avant une correction ne peut pas valider la nouvelle version.
+    await call(port, 'POST', `/edition/${id}/item`, { cookie, form: { csrf, pos: '1', title: 'Corrigé', body: 'Corps 1.' } });
+    const stale = await call(port, 'POST', `/edition/${id}/approve`, { cookie, form: { csrf, hash } });
+    expect(loc(stale)).toMatch(/a changé depuis l'ouverture/);
+    expect(approvalStatus(db, id, 2).valid).toBe(0);
+
+    const fresh = approvalStatus(db, id, 2).hash;
+    expect(loc(await call(port, 'POST', `/edition/${id}/approve`, { cookie, form: { csrf, hash: fresh } }))).toMatch(/Validé \(1 \/ 2\)/);
+    db.prepare("INSERT INTO edition_approvals VALUES (?, 'bob', ?, '2026-12-07T09:30:00Z')").run(id, fresh);
+    expect(approvalStatus(db, id, 2).ready).toBe(true);
+    expect((await call(port, 'GET', `/edition?id=${id}`, { cookie })).body).toContain('Prête à publier');
+
+    // Une correction remet les validations à zéro.
+    await call(port, 'POST', `/edition/${id}/hook`, { cookie, form: { csrf, text: 'Autre accroche.' } });
+    const after = approvalStatus(db, id, 2);
+    expect(after.valid).toBe(0);
+    expect(after.approvals.map((a) => a.current)).toEqual([false, false]);
+
+    // Notification quand le seuil est franchi.
+    const h = after.hash;
+    db.prepare("UPDATE edition_approvals SET content_hash = ? WHERE user_name = 'bob'").run(h);
+    await call(port, 'POST', `/edition/${id}/approve`, { cookie, form: { csrf, hash: h } });
+    expect(sent.map((n) => n.title)).toContain('Tech News 2026-W50 : prête à publier');
+    await call(port, 'POST', `/edition/${id}/unapprove`, { cookie, form: { csrf } });
+    expect(approvalStatus(db, id, 2).valid).toBe(1);
+  });
+
+  it('ton : consignes écrites à la main, effacées, puis résumées depuis les avis', async () => {
+    const llm = new MockLlm({ guidance: () => ({ rules: ['Moins de jargon.', '- Accroches plus courtes'] }) });
+    const { db, port, csrf, cookie, sent } = await setup({}, llm);
+    const id = saveDraft(db, DRAFT, '2026-12-07T08:00:00.000Z');
+    await call(port, 'POST', '/ton/save', { cookie, form: { csrf, rules: '1. Pas de superlatifs\n\n<b>Tutoie</b> le lecteur\n' } });
+    expect(getGuidance(db)).toMatchObject({ rules: ['Pas de superlatifs', 'bTutoie/b le lecteur'], source: 'manual', updatedBy: 'alice' });
+    expect((await call(port, 'GET', '/ton', { cookie })).body).toContain('écrites à la main');
+    await call(port, 'POST', '/ton/save', { cookie, form: { csrf, rules: '  ' } });
+    expect(getGuidance(db)).toBeUndefined();
+
+    await call(port, 'POST', `/edition/${id}/feedback`, { cookie, form: { csrf, text: 'Trop de jargon' } });
+    expect(sent.at(-1)).toMatchObject({ title: 'Tech News : avis de alice', priority: 'low' });
+    await call(port, 'POST', '/ton/refresh', { cookie, form: { csrf } });
+    await ui!.jobs.idle();
+    expect(getGuidance(db)).toMatchObject({ rules: ['Moins de jargon.', 'Accroches plus courtes'], source: 'auto', updatedBy: 'alice' });
+    expect(llm.calls[0]!.prompt).toContain('"Trop de jargon"');
+  });
+
+  it('bilan : chiffres du mois et texte rédigé à la demande', async () => {
+    const llm = new MockLlm({ report: () => ({ text: 'Ce mois-ci, nous avons préparé une édition.' }) });
+    const { db, port, csrf, cookie } = await setup({}, llm);
+    saveDraft(db, DRAFT, '2026-12-07T08:00:00.000Z');
+    const page = await call(port, 'GET', '/bilan?month=2026-12', { cookie });
+    expect(page.body).toContain('Décembre 2026');
+    expect(page.body).toContain('3 news');
+    await call(port, 'POST', '/bilan/write', { cookie, form: { csrf, month: '2026-12' } });
+    await ui!.jobs.idle();
+    expect((await call(port, 'GET', '/bilan?month=2026-12', { cookie })).body).toContain('nous avons préparé une édition');
+    expect(llm.calls[0]!.prompt).toContain('"items_par_rubrique"');
+    expect(loc(await call(port, 'POST', '/bilan/write', { cookie, form: { csrf, month: '2026-13' } }))).toMatch(/Mois invalide/);
+  });
+
+  it('notification de test depuis le tableau de bord', async () => {
+    const { port, csrf, cookie, sent } = await setup();
+    const res = await call(port, 'POST', '/notify/test', { cookie, form: { csrf } });
+    expect(loc(res)).toMatch(/Envoyée : test/);
+    expect(sent).toHaveLength(1);
   });
 
   it('renvoie les erreurs métier au bureau sans planter', async () => {
