@@ -1,0 +1,18 @@
+# Sevel Tech News
+
+Bot WhatsApp qui prépare chaque semaine une sélection de news tech pour le groupe "Tech News" de [Sevel Labs](https://github.com/sevel-labs), l'association tech de l'ENSAI. Il collecte les news, en sélectionne 3 à 6 avec un LLM, les rédige en français, les fait valider par le bureau en DM, puis les publie dans le groupe et apprend des réactions.
+
+> ⚠️ **Avertissement : usage non officiel de WhatsApp.** Ce bot utilise [Baileys](https://github.com/WhiskeySockets/Baileys), qui pilote un compte WhatsApp normal comme appareil lié. C'est contraire aux conditions d'utilisation de WhatsApp, et le numéro utilisé peut être banni à tout moment. Utilisez un numéro dédié (SIM séparée), jamais votre numéro personnel. Le bot limite volontairement son volume : une publication par semaine plus quelques DM au bureau.
+
+🚧 En cours de développement. Spécification : [docs/SPEC.md](docs/SPEC.md), avancement : [docs/PLAN.md](docs/PLAN.md).
+
+## Démarrage rapide (développement)
+
+```bash
+npm install
+cp .env.example .env   # puis remplir
+npm test
+npm run cli -- collect
+```
+
+La documentation complète (liaison du numéro, service systemd, poids des emojis, exemples de style) arrive avec le jalon 5.

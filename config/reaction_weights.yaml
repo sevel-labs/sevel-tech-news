@@ -1,0 +1,32 @@
+# Poids des réactions pour le score d'une news.
+# Une personne = une réaction = un poids. Score d'une news = somme des poids.
+# Les clés sont normalisées par le bot (variantes de teinte de peau et sélecteur U+FE0F retirés),
+# donc 👍🏽 compte comme 👍 et ❤️ comme ❤.
+
+default_weight: 1        # tout emoji absent de la liste
+
+weights:
+  # Fort intérêt : la news a vraiment marqué
+  "🔥": 2
+  "🤯": 2
+  "😮": 2                 # le "waouh" des réactions rapides WhatsApp
+  "🤩": 2
+  "💯": 2
+
+  # Intérêt normal
+  "👍": 1
+  "❤️": 1
+  "😂": 1
+  "🙏": 1
+  "👀": 1
+  "🤔": 1
+  "🧠": 1
+  "😢": 1                 # sur une news tech, c'est de l'engagement, pas du rejet
+
+  # Ambigu : peut viser le sujet (hype) plutôt que le choix de la news
+  "🙄": 0
+
+  # Désintérêt
+  "👎": -1
+  "😴": -1
+  "🥱": -1

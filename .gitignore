@@ -1,0 +1,15 @@
+# Secrets et données locales : jamais commités
+.env
+.env.*
+!.env.example
+data/
+
+# Build et dépendances
+node_modules/
+dist/
+coverage/
+
+# Divers
+*.log
+.DS_Store
+graphify-out/
