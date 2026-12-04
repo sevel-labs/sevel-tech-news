@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-04T16:56:53.805Z",
+        "reason": "Sevel Labs brand: Inter is the body font set in the brand tokens (sevel-labs/website src/styles/tokens.css, knowledge-base 10-direction-artistique.md v2)"
+      }
+    ]
+  }
+}

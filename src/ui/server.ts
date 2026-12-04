@@ -158,9 +158,23 @@ function parseCookies(header: string | undefined): Map<string, string> {
   return out;
 }
 
+/** Chemin local normalisé, ou null : jamais "//hôte" ni "/\\hôte", même après résolution des "." et "..". */
+function localPath(raw: string): string | null {
+  if (!raw.startsWith('/') || /[\s\\]/.test(raw)) return null;
+  let u: URL;
+  try {
+    u = new URL(raw, 'http://local.invalid');
+  } catch {
+    return null;
+  }
+  if (u.origin !== 'http://local.invalid' || u.pathname.startsWith('//')) return null;
+  return u.pathname + u.search + u.hash;
+}
+
 /** Destination après connexion : un chemin local uniquement (pas de redirection ouverte). */
-function safeNext(raw: string | null): string {
-  return raw && /^\/(?![/\\])[^\s]*$/.test(raw) && !raw.startsWith('/login') ? raw : '/';
+export function safeNext(raw: string | null): string {
+  const path = raw ? localPath(raw) : null;
+  return path && !path.startsWith('/login') ? path : '/';
 }
 
 export function createUiServer(deps: UiDeps): UiServer {
@@ -200,7 +214,7 @@ export function createUiServer(deps: UiDeps): UiServer {
   }
 
   function redirect(ctx: Ctx, to: string, msg?: { ok?: string; err?: string }, cookies: string[] = []): void {
-    const u = new URL(to, 'http://x');
+    const u = new URL(localPath(to) ?? '/', 'http://local.invalid');
     if (msg?.ok) u.searchParams.set('ok', msg.ok);
     if (msg?.err) u.searchParams.set('err', msg.err);
     ctx.res.writeHead(303, { Location: u.pathname + u.search + u.hash, ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });

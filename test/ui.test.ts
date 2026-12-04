@@ -5,7 +5,7 @@ import { getItems, listFeedback, saveDraft } from '../src/edition/service.js';
 import type { Draft } from '../src/editorial/draft.js';
 import { esc, html, waFormat } from '../src/ui/html.js';
 import { setUser } from '../src/ui/auth.js';
-import { startUi, type UiServer } from '../src/ui/server.js';
+import { safeNext, startUi, type UiServer } from '../src/ui/server.js';
 import { clockAt, testConfig, testDb } from './helpers.js';
 import { MockLlm } from './mock-llm.js';
 
@@ -210,6 +210,20 @@ describe('interface du bureau', () => {
     expect((db.prepare("SELECT value FROM state WHERE key = 'paused'").get() as { value: string }).value).toBe('1');
     const shared = await call(port, 'GET', '/shared', { cookie });
     expect(shared.body).toContain('https://news.test/a');
+  });
+});
+
+describe('redirection après connexion', () => {
+  it('reste sur le site, même avec des chemins tordus', () => {
+    expect(safeNext('/edition?id=1#item-2')).toBe('/edition?id=1#item-2');
+    for (const evil of ['//evil.test', '/\\evil.test', '/.//evil.test', '/x/..//evil.test', 'https://evil.test', '/%2F%2Fevil.test/../', ' /a', '/login?next=/']) {
+      const out = safeNext(evil);
+      expect(out.startsWith('//'), evil).toBe(false);
+      expect(out.startsWith('/'), evil).toBe(true);
+      expect(out, evil).not.toMatch(/^\/[\\/]/);
+    }
+    expect(safeNext('/.//evil.test')).toBe('/');
+    expect(safeNext(null)).toBe('/');
   });
 });
 
