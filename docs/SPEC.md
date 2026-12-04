@@ -104,6 +104,7 @@ DRAFT_DAY=1                              # lundi (ISO)
 DRAFT_TIME=08:30
 MIN_NEWS=3
 MAX_NEWS=6
+MAX_OBVIOUS_NEWS=0
 ```
 
 `config/sources.yaml` liste les sources avec `id`, `type` (`rss`, `hn`, `hf_papers`, `github`), `url`, `priority` (1 à 3), `lang` et `feeds` (`news`, `paper` ou `repo`). Liste de départ, à vérifier une par une (retire chaque source dont le flux est mort et signale-la) :
@@ -217,6 +218,7 @@ Le score est calculé à la volée à partir de `reactions` et des poids courant
 - environ 60 % des news en IA/ML, le reste en dev, hardware, sécurité, business tech ou science ;
 - s'il y a au moins 4 news, exactement 1 en slot `explore`, sur un thème ou un type peu présent dans l'historique ;
 - les articles qui couvrent la même histoire sont fusionnés en une seule news ;
+- pas de news « évidente », que la plupart des lecteurs auront déjà vue ailleurs (au plus `MAX_OBVIOUS_NEWS`, 0 par défaut) ; un aspect peu relayé de la même histoire reste possible ;
 - le "Repo de la semaine" et le "Paper de la semaine" ne sont inclus que si un candidat le mérite vraiment. Sinon, la rubrique est sautée et le modèle donne la raison (`skip_reason`, visible dans le DM au bureau). Un repo doit être utilisable ou instructif pour un étudiant ; un paper doit avoir une idée qu'on peut expliquer en 4 phrases.
 
 Il renvoie en JSON les items retenus (section, ids d'articles, slot, theme, kind, et jusqu'à 3 liens étiquetés) ainsi que des candidats de réserve classés par section, stockés dans `swap_pool`.

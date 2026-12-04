@@ -32,10 +32,10 @@ describe('composeDraft (LLM mocké, sans réseau)', () => {
       shortlist: () => ({ keep: [] }),
       select: (req) => ({
         items: [
-          { section: 'news', article_ids: [idOf(req, 'News 1')], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Annonce', url: 'https://news.test/1' }], why: 'gros sujet' },
-          { section: 'news', article_ids: [idOf(req, 'News 2')], slot: 'exploit', theme: 'security', kind: 'incident', links: [{ label: 'Article', url: 'https://news.test/2' }], why: '' },
-          { section: 'news', article_ids: [idOf(req, 'News 3')], slot: 'exploit', theme: 'hardware', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/3' }], why: '' },
-          { section: 'repo', article_ids: [idOf(req, 'acme/tool')], slot: 'exploit', theme: 'dev_tools', kind: 'repo', links: [{ label: 'Repo', url: 'https://github.com/acme/tool' }], why: '' },
+          { section: 'news', article_ids: [idOf(req, 'News 1')], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Annonce', url: 'https://news.test/1' }], obvious: false, why: 'gros sujet' },
+          { section: 'news', article_ids: [idOf(req, 'News 2')], slot: 'exploit', theme: 'security', kind: 'incident', links: [{ label: 'Article', url: 'https://news.test/2' }], obvious: false, why: '' },
+          { section: 'news', article_ids: [idOf(req, 'News 3')], slot: 'exploit', theme: 'hardware', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/3' }], obvious: false, why: '' },
+          { section: 'repo', article_ids: [idOf(req, 'acme/tool')], slot: 'exploit', theme: 'dev_tools', kind: 'repo', links: [{ label: 'Repo', url: 'https://github.com/acme/tool' }], obvious: false, why: '' },
         ],
         skipped: [{ section: 'paper', reason: 'rien d’expliquable en 4 phrases' }],
         reserve: { news: [idOf(req, 'News 4')], repo: [], paper: [] },

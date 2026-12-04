@@ -62,6 +62,8 @@ const EnvSchema = z
       .default('08:30'),
     MIN_NEWS: z.coerce.number().int().min(1).default(3),
     MAX_NEWS: z.coerce.number().int().min(1).default(6),
+    // News « évidentes » (que tout le groupe aura déjà vues ailleurs) gardées au plus par édition.
+    MAX_OBVIOUS_NEWS: z.coerce.number().int().min(0).max(3).default(0),
     LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
     // --- Interface et notifications ---
     // Adresse publique fixe de l'interface (tunnel Cloudflare nommé), utilisée dans les notifications.

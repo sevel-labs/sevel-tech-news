@@ -139,6 +139,7 @@ export async function composeDraft(deps: DraftDeps): Promise<Draft> {
     sharedUrls,
     minNews: config.env.MIN_NEWS,
     maxNews: config.env.MAX_NEWS,
+    maxObvious: config.env.MAX_OBVIOUS_NEWS,
     tags: config.tags,
   });
   warnings.push(...selection.warnings);

@@ -22,6 +22,7 @@ export function selectionSchema(tags: Tags) {
         theme: z.enum(tags.theme as [string, ...string[]]),
         kind: z.enum(tags.kind as [string, ...string[]]),
         links: z.array(z.object({ label: z.enum(LINK_LABELS), url: z.string() })).min(1),
+        obvious: z.boolean(),
         why: z.string(),
       }),
     ),
@@ -64,6 +65,8 @@ export interface SelectInput {
   guidance?: string;
   minNews: number;
   maxNews: number;
+  /** News « évidentes » (que la plupart des lecteurs auront déjà vues ailleurs) gardées au plus. */
+  maxObvious: number;
   tags: Tags;
 }
 
@@ -134,6 +137,9 @@ export function sanitizeSelection(out: SelectionOutput, input: SelectInput): Sel
   for (const list of Object.values(input.shortlists)) for (const c of list) all.set(c.id, c);
   const used = new Set<number>();
   const items: SelectedItem[] = [];
+  /** Articles des news évidentes écartées : ni dans l'édition, ni dans la réserve. */
+  const dropped = new Set<number>();
+  let obviousKept = 0;
 
   for (const raw of out.items) {
     const ids = raw.article_ids.filter((id) => all.has(id) && !used.has(id));
@@ -149,6 +155,14 @@ export function sanitizeSelection(out: SelectionOutput, input: SelectInput): Sel
         warnings.push(`item retiré : déjà partagé dans le groupe (${hit})`);
         continue;
       }
+    }
+    if (raw.section === 'news' && raw.obvious) {
+      if (obviousKept >= input.maxObvious) {
+        warnings.push(`news évidente écartée (déjà vue partout) : ${all.get(ids[0]!)!.title}`);
+        ids.forEach((id) => dropped.add(id));
+        continue;
+      }
+      obviousKept++;
     }
     if (raw.section !== 'news' && items.some((i) => i.section === raw.section)) {
       warnings.push(`rubrique ${raw.section} en double : seule la première est gardée`);
@@ -207,6 +221,7 @@ export function sanitizeSelection(out: SelectionOutput, input: SelectInput): Sel
   const final = [...news, ...(repo ? [repo] : []), ...(paper ? [paper] : [])];
   used.clear();
   for (const it of final) for (const id of it.articleIds) used.add(id);
+  for (const id of dropped) used.add(id);
 
   const reserve: Record<Section, number[]> = { news: [], repo: [], paper: [] };
   const feedOf = (id: number) => all.get(id)?.feed;
@@ -239,6 +254,10 @@ export async function selectEdition(llm: LlmClient, input: SelectInput): Promise
         MAX_NEWS: input.maxNews,
         THEMES: input.tags.theme.join(', '),
         KINDS: input.tags.kind.join(', '),
+        OBVIOUS_RULE:
+          input.maxObvious === 0
+            ? 'Aucune news évidente : écarte-les toutes.'
+            : `Au plus ${input.maxObvious} news évidente(s), et seulement pour un événement vraiment majeur.`,
       }),
       prompt: buildSelectPrompt(input),
       maxTokens: 16_000,

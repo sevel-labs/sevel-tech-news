@@ -134,8 +134,8 @@ describe('exclusion des liens déjà partagés', () => {
       ({ id, url, url_norm: url, title: `T${id}`, feed: 'news', source_id: 's', published_at: '2026-12-05', priority: 1, hn_url: null, meta: null }) as never;
     const out: SelectionOutput = {
       items: [
-        { section: 'news', article_ids: [1], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/1' }], why: '' },
-        { section: 'news', article_ids: [2], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/2' }], why: '' },
+        { section: 'news', article_ids: [1], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/1' }], obvious: false, why: '' },
+        { section: 'news', article_ids: [2], slot: 'exploit', theme: 'llm', kind: 'launch', links: [{ label: 'Article', url: 'https://news.test/2' }], obvious: false, why: '' },
       ],
       skipped: [],
       reserve: { news: [], repo: [], paper: [] },
@@ -147,6 +147,7 @@ describe('exclusion des liens déjà partagés', () => {
       sharedUrls: new Set(['https://news.test/2']),
       minNews: 1,
       maxNews: 6,
+      maxObvious: 0,
       tags: config.tags,
     });
     expect(sel.items.map((i) => i.articleIds)).toEqual([[1]]);

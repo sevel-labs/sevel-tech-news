@@ -43,7 +43,7 @@ describe('extraction et validation du JSON', () => {
 
   it('rejette un tag hors du vocabulaire contrôlé', () => {
     const out = {
-      items: [{ section: 'news', article_ids: [1], slot: 'exploit', theme: 'crypto', kind: 'launch', links: [{ label: 'Article', url: 'u' }], why: '' }],
+      items: [{ section: 'news', article_ids: [1], slot: 'exploit', theme: 'crypto', kind: 'launch', links: [{ label: 'Article', url: 'u' }], obvious: false, why: '' }],
       skipped: [],
       reserve: { news: [], repo: [], paper: [] },
     };
@@ -98,10 +98,10 @@ describe('contrôles après la sélection', () => {
       paper: [cand(10, 'paper')],
       repo: [cand(20, 'repo'), cand(21, 'repo')],
     },
-    taste: '', recentTitles: [], minNews: 3, maxNews: 4, tags,
+    taste: '', recentTitles: [], minNews: 3, maxNews: 4, maxObvious: 0, tags,
   };
   const news = (ids: number[], slot = 'exploit', links: Link[] = [{ label: 'Article', url: `https://ex.com/${ids[0]}` }]) => ({
-    section: 'news' as const, article_ids: ids, slot: slot as 'exploit' | 'explore', theme: 'llm', kind: 'launch', links, why: '',
+    section: 'news' as const, article_ids: ids, slot: slot as 'exploit' | 'explore', theme: 'llm', kind: 'launch', links, obvious: false, why: '',
   });
 
   it('corrige les écarts et prévient le bureau', () => {
@@ -117,8 +117,8 @@ describe('contrôles après la sélection', () => {
           news([3, 99]),
           news([4]),
           news([5]),
-          { section: 'repo', article_ids: [20], slot: 'explore', theme: 'dev_tools', kind: 'launch', links: [{ label: 'Repo', url: 'https://ex.com/20' }], why: '' },
-          { section: 'repo', article_ids: [21], slot: 'exploit', theme: 'dev_tools', kind: 'repo', links: [{ label: 'Repo', url: 'https://ex.com/21' }], why: '' },
+          { section: 'repo', article_ids: [20], slot: 'explore', theme: 'dev_tools', kind: 'launch', links: [{ label: 'Repo', url: 'https://ex.com/20' }], obvious: false, why: '' },
+          { section: 'repo', article_ids: [21], slot: 'exploit', theme: 'dev_tools', kind: 'repo', links: [{ label: 'Repo', url: 'https://ex.com/21' }], obvious: false, why: '' },
         ],
         skipped: [],
         reserve: { news: [5, 1, 10], repo: [], paper: [] },
@@ -138,5 +138,25 @@ describe('contrôles après la sélection', () => {
     expect(sel.reserve.paper).toEqual([10]);
     expect(sel.warnings.join('\n')).toMatch(/lien hors des sources retiré : https:\/\/inventee.com\/x/);
     expect(sel.warnings.join('\n')).toMatch(/5 news proposées, ramenées à 4/);
+  });
+
+  it('écarte les news évidentes au-delà du plafond, sans les mettre en réserve', () => {
+    const out = (maxObvious: number) =>
+      sanitizeSelection(
+        {
+          items: [{ ...news([1]), obvious: true }, news([2]), { ...news([3]), obvious: true }, news([4])],
+          skipped: [],
+          reserve: { news: [1, 3, 5], repo: [], paper: [] },
+        },
+        { ...input, maxObvious },
+      );
+    const none = out(0);
+    expect(none.items.filter((i) => i.section === 'news').map((i) => i.articleIds[0])).toEqual([2, 4]);
+    expect(none.reserve.news).toEqual([5]);
+    expect(none.warnings).toContain('news évidente écartée (déjà vue partout) : A1');
+    expect(none.warnings).toContain('seulement 2 news (minimum 3)');
+    const one = out(1);
+    expect(one.items.filter((i) => i.section === 'news').map((i) => i.articleIds[0])).toEqual([1, 2, 4]);
+    expect(one.reserve.news).toEqual([5]);
   });
 });

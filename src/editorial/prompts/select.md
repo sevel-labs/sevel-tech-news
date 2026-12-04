@@ -7,6 +7,7 @@ Règles de composition :
 - Environ 60 % des news en IA/ML (themes llm, ml_research, ai_product, ai_policy), le reste en dev, hardware, sécurité, business tech ou science.
 - S'il y a au moins 4 news, exactement 1 news en slot "explore" : un thème ou un type peu présent dans l'historique du groupe, pour tester un nouveau sujet. Toutes les autres sont en slot "exploit".
 - Ne reparle pas d'une histoire déjà publiée ces 4 dernières semaines, sauf fait nouveau majeur.
+- Apporte ce que les lecteurs n'ont pas déjà vu. Une news est "évidente" (obvious = true) si la plupart d'entre eux l'auront croisée ailleurs dans la semaine (fil X ou LinkedIn, YouTube, presse généraliste) avant de lire l'édition : nouvelle version d'un modèle phare (GPT, Claude, Gemini, Llama…), lancement grand public d'une grande entreprise, keynote, levée de fonds ou rachat qui fait la une, sujet en tête de Hacker News avec des centaines de points. Un article qui traite d'un aspect peu relayé de cette histoire (détail technique, limite, mesure indépendante, conséquence pour les data scientists) n'est pas évident : juge l'item tel qu'il sera écrit, et mets cet angle dans "why". {{OBVIOUS_RULE}} Préfère un sujet moins visible mais solide : un outil, un résultat, une annonce d'un acteur plus petit, une décision qui touche le domaine.
 - Les candidats qui couvrent la même histoire sont fusionnés en une seule news : mets tous leurs ids dans article_ids, le plus officiel en premier.
 - "Repo de la semaine" (section repo) : au plus 1, seulement si un candidat le mérite vraiment. Il doit être utilisable ou instructif pour un étudiant (pas une liste de liens, pas un outil d'entreprise inutilisable seul).
 - "Paper de la semaine" (section paper) : au plus 1, seulement si un papier a une idée qu'on peut expliquer en 4 phrases à un étudiant de master.
@@ -22,6 +23,6 @@ Le premier lien est le principal (il porte l'aperçu WhatsApp).
 
 Réserve : pour chaque section, classe jusqu'à 5 candidats non retenus qui pourraient remplacer un item si le bureau le demande (ids d'articles).
 
-Pour chaque item, "why" explique en une phrase pourquoi il est retenu (note interne).
+Pour chaque item, "obvious" indique si la news est évidente au sens ci-dessus (false pour un repo ou un paper, sauf s'il fait la une partout). "why" explique en une phrase pourquoi il est retenu (note interne).
 
 Réponds uniquement avec le JSON demandé.

@@ -15,9 +15,9 @@ const FEED_LABEL: Record<Feed, string> = {
 };
 
 const FEED_RULES: Record<Feed, string> = {
-  news: '5. Varie les sujets : IA/ML en majorité, mais garde aussi du dev, du hardware, de la sécurité, du business tech et de la science.',
-  paper: "5. Un bon papier pour ces lecteurs a une idée centrale qu'on peut expliquer simplement, et un résultat qui compte.",
-  repo: '5. Un bon repo est utilisable ou instructif pour un étudiant : un outil à essayer, une implémentation à lire. Évite les listes de liens ("awesome-…"), les dépôts vides et les outils réservés aux entreprises.',
+  news: '6. Varie les sujets : IA/ML en majorité, mais garde aussi du dev, du hardware, de la sécurité, du business tech et de la science.',
+  paper: "6. Un bon papier pour ces lecteurs a une idée centrale qu'on peut expliquer simplement, et un résultat qui compte.",
+  repo: '6. Un bon repo est utilisable ou instructif pour un étudiant : un outil à essayer, une implémentation à lire. Évite les listes de liens ("awesome-…"), les dépôts vides et les outils réservés aux entreprises.',
 };
 
 export const ShortlistSchema = z.object({ keep: z.array(z.number().int()) });
