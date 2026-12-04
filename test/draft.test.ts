@@ -64,7 +64,8 @@ describe('composeDraft (LLM mocké, sans réseau)', () => {
       'https://api.github.com/repos/acme/tool/readme': '# acme/tool\n\n![badge](x)\nUn outil en Rust qui remplace trois outils.',
     });
 
-    const draft = await composeDraft({ db, config, llm, clock: clockAt('2026-12-07T09:00:00'), fetch });
+    const resolve = (async () => [{ address: '93.184.216.34', family: 4 }]) as never;
+    const draft = await composeDraft({ db, config, llm, clock: clockAt('2026-12-07T09:00:00'), fetch, resolve });
 
     expect(draft.isoWeek).toBe('2026-W50');
     expect(draft.items.map((i) => i.section)).toEqual(['news', 'news', 'news', 'repo']);

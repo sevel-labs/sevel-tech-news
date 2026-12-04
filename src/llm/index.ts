@@ -22,6 +22,7 @@ export function createLlm(config: Config): LlmClient {
   return new GeminiClient({
     apiKey: e.GEMINI_API_KEY,
     models: { shortlist: e.GEMINI_MODEL_SHORTLIST, writer: e.GEMINI_MODEL_WRITER, critic: e.GEMINI_MODEL_CRITIC },
+    fallbacks: e.GEMINI_FALLBACK_MODELS,
   });
 }
 

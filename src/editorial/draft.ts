@@ -6,7 +6,7 @@ import type { DB } from '../db/db.js';
 import type { LlmClient } from '../llm/index.js';
 import { log } from '../logger.js';
 import { toDbDate, type Clock } from '../util/clock.js';
-import type { FetchLike } from '../util/http.js';
+import type { FetchLike, Resolver } from '../util/http.js';
 import { loadCandidates, recentPublishedTitles } from './candidates.js';
 import { criticPass, type CriticNote } from './critic.js';
 import { loadManualExamples, recentStylePairs, renderExamples } from './examples.js';
@@ -42,6 +42,8 @@ export interface DraftDeps {
   llm: LlmClient;
   clock: Clock;
   fetch?: FetchLike;
+  /** Résolution DNS injectable (tests). */
+  resolve?: Resolver;
 }
 
 export function isoWeekOf(dt: DateTime): string {
@@ -66,7 +68,7 @@ export async function gatherSources(deps: DraftDeps, items: SelectedItem[]): Pro
         const id = queue[next++]!;
         const a = byId.get(id);
         if (!a || fulltexts.has(id)) continue;
-        fulltexts.set(id, await fetchFullText(a.url, { fetch: deps.fetch, githubToken: deps.config.env.GITHUB_TOKEN }));
+        fulltexts.set(id, await fetchFullText(a.url, { fetch: deps.fetch, resolve: deps.resolve, githubToken: deps.config.env.GITHUB_TOKEN }));
       }
     }),
   );

@@ -1,7 +1,7 @@
 import { Readability } from '@mozilla/readability';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { log } from '../logger.js';
-import { httpText, truncate, type FetchLike } from '../util/http.js';
+import { httpText, httpTextPublic, truncate, type FetchLike, type Resolver } from '../util/http.js';
 import { arxivId, githubRepoFromUrl } from './normalize.js';
 
 export const FULLTEXT_MAX = 8_000;
@@ -24,6 +24,8 @@ export interface FullTextOptions {
   fetch?: FetchLike;
   githubToken?: string;
   maxChars?: number;
+  /** Résolution DNS injectable (tests). */
+  resolve?: Resolver;
 }
 
 function compact(text: string): string {
@@ -110,7 +112,7 @@ export async function fetchFullText(url: string, opts: FullTextOptions = {}): Pr
     const paper = arxivId(url);
     if (paper) {
       try {
-        const html = await httpText(`https://arxiv.org/html/${paper}`, { fetch: opts.fetch, retries: 0 });
+        const html = await httpTextPublic(`https://arxiv.org/html/${paper}`, { fetch: opts.fetch, resolve: opts.resolve });
         const r = readabilityText(html, `https://arxiv.org/html/${paper}`, max);
         if (r.text) return { url, text: r.text, method: 'arxiv_html', meta: r.meta };
       } catch {
@@ -118,7 +120,8 @@ export async function fetchFullText(url: string, opts: FullTextOptions = {}): Pr
       }
       return { url, text: await arxivAbstract(paper, opts), method: 'arxiv_abstract', meta: {} };
     }
-    const html = await httpText(url, { fetch: opts.fetch, retries: 1, headers: { Accept: 'text/html,application/xhtml+xml' } });
+    // URL venue d'une source tierce : hôtes internes refusés et taille plafonnée avant jsdom.
+    const html = await httpTextPublic(url, { fetch: opts.fetch, resolve: opts.resolve, headers: { Accept: 'text/html,application/xhtml+xml' } });
     const r = readabilityText(html, url, max);
     return { url, text: r.text, method: 'readability', meta: r.meta };
   } catch (err) {

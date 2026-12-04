@@ -13,15 +13,16 @@ export type Feed = (typeof FEEDS)[number];
 
 // --- .env ---------------------------------------------------------------
 
-const csvList = z
-  .string()
-  .default('')
-  .transform((s) =>
-    s
-      .split(',')
-      .map((x) => x.trim())
-      .filter(Boolean),
-  );
+const csv = (defaultValue = '') =>
+  z
+    .string()
+    .default(defaultValue)
+    .transform((s) =>
+      s
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    );
 
 const EnvSchema = z
   .object({
@@ -34,8 +35,10 @@ const EnvSchema = z
     GEMINI_MODEL_SHORTLIST: z.string().default('gemini-3.5-flash-lite'),
     GEMINI_MODEL_WRITER: z.string().default('gemini-4-hydrogen'),
     GEMINI_MODEL_CRITIC: z.string().default('gemini-3.5-flash-lite'),
+    // Modèles gratuits essayés dans l'ordre quand le modèle principal est saturé.
+    GEMINI_FALLBACK_MODELS: csv('gemini-3.8-flash,gemini-3.6-flash'),
     GITHUB_TOKEN: z.string().optional(),
-    BUREAU_NUMBERS: csvList.pipe(z.array(z.string().regex(/^\d{8,15}$/, 'numéro international sans +'))),
+    BUREAU_NUMBERS: csv().pipe(z.array(z.string().regex(/^\d{8,15}$/, 'numéro international sans +'))),
     TECH_NEWS_GROUP_JID: z
       .string()
       .regex(/@g\.us$/, 'JID de groupe attendu (…@g.us)')
