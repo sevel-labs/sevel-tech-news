@@ -10,7 +10,9 @@ Référence : [SPEC.md](SPEC.md). On avance jalon par jalon, dans l'ordre de la 
 | Arborescence | Code à la racine du repo, spec dans `docs/` |
 | Baileys | Paquet officiel `baileys` (vérifié dans le `package.json` de `WhiskeySockets/Baileys`), épinglé à `7.0.1` |
 | Versions | Toutes les dépendances sont épinglées exactement (`.npmrc` : `save-exact=true`) |
-| LLM | Deux fournisseurs, choisis par `LLM_PROVIDER` : `anthropic` (par défaut, modèles de la spec) ou `gemini` (offre gratuite). Une interface `LlmClient` commune, mockée dans les tests. |
+| LLM | Deux fournisseurs, choisis par `LLM_PROVIDER`. Pour la phase de test, tout doit être gratuit : `gemini` est le défaut (offre gratuite AI Studio : `gemini-4-hydrogen` pour la rédaction, `gemini-3.5-flash-lite` pour le tri et la relecture). On passera à `anthropic` (modèles de la spec, environ 1 à 2 $ par mois) une fois le bureau convaincu. Une interface `LlmClient` commune, mockée dans les tests. |
+| Sources | Anthropic n'a pas de flux RSS (retiré). Mistral : `mistral.ai/rss.xml`. Le Monde Pixels est désactivé : son flux est réservé à un usage personnel et non collectif. |
+| Signaux | Le schéma ajoute `articles.hn_comments` (règle "Discussion HN si plus de 50 commentaires") et `articles.meta` (JSON). HN est réinterrogé sur au moins 48 h et HF sur au moins 3 jours, parce que points et upvotes montent après la publication. |
 | Aperçus de liens | Pas de `link-preview-js` (failles SSRF sans correctif). L'aperçu est construit à partir des balises og:* déjà récupérées par `fulltext.ts`. |
 
 ## Principes transverses
@@ -56,6 +58,7 @@ Référence : [SPEC.md](SPEC.md). On avance jalon par jalon, dans l'ordre de la 
 
 ## Points à trancher plus tard
 
-- Modèles Gemini par défaut : à fixer au jalon 2, après vérification des modèles disponibles dans l'offre gratuite.
+- Limites de débit de l'offre gratuite Gemini : elles ne sont visibles que dans AI Studio. Le client LLM relancera sur les erreurs 429.
+- Repos candidats : la recherche GitHub date un repo à sa création (jusqu'à 30 jours). Au jalon 2, la fenêtre des candidats "repo" devra en tenir compte (10 jours pour les news, 30 pour les repos).
 - Groupe WhatsApp de test pour le jalon 4 : à créer par le bureau.
 - Passage à `DRY_RUN=0` : jamais sans accord explicite.

@@ -1,0 +1,22 @@
+# Mots et expressions interdits dans les textes publiés (contrôle du lint, insensible à la casse).
+# Une expression par ligne. Les lignes qui commencent par "re:" sont des expressions régulières.
+révolutionnaire
+game-changer
+incontournable
+plonger dans
+paysage
+écosystème
+crucial
+frapper fort
+frappe fort
+rebattre les cartes
+rebat les cartes
+nouvelle ère
+tournant majeur
+pavé dans la mare
+en somme
+il est important de noter
+à l'heure où
+dans un monde où
+# "de quoi" suivi d'un infinitif en fin de phrase ("de quoi faire réfléchir.")
+re:de quoi \p{L}+(er|ir|re|oir)( \p{L}+){0,3}[.!?…]?$

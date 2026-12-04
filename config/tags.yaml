@@ -1,0 +1,27 @@
+# Vocabulaire contrôlé des tags. Le LLM doit choisir dans ces listes (vérifié par zod).
+
+theme:
+  - llm
+  - ml_research
+  - ai_product
+  - ai_policy
+  - dev_tools
+  - open_source
+  - hardware
+  - security
+  - big_tech_business
+  - startups
+  - science
+  - other
+
+kind:
+  - launch
+  - research
+  - benchmark
+  - drama
+  - funding
+  - regulation
+  - tutorial_or_essay
+  - incident
+  - repo
+  - paper

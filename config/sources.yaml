@@ -1,0 +1,122 @@
+# Sources de la collecte.
+# priority : 1 = la plus importante, 3 = la moins importante (sert au préfiltre au-delà de 300 candidats).
+# feeds : flux que la source alimente. Le flux d'un article est déduit de son URL :
+#   arXiv ou huggingface.co/papers → paper, github.com/<owner>/<repo> → repo, sinon news.
+# Flux vérifiés le 4 décembre 2026.
+
+sources:
+  # --- Agrégateurs interrogeables par date (rattrapage complet après extinction) ---
+  - id: hn
+    type: hn
+    hn_tag: story
+    min_points: 150
+    priority: 1
+    lang: en
+    feeds: [news, paper, repo]
+
+  - id: show_hn
+    type: hn
+    hn_tag: show_hn
+    min_points: 100
+    priority: 2
+    lang: en
+    feeds: [repo, news]
+
+  - id: hf_papers
+    type: hf_papers
+    priority: 1
+    lang: en
+    feeds: [paper]
+
+  - id: github_search
+    type: github
+    min_stars: 200
+    max_age_days: 30
+    priority: 2
+    lang: en
+    feeds: [repo]
+
+  # --- Presse tech ---
+  - id: the_verge
+    type: rss
+    url: https://www.theverge.com/rss/index.xml
+    priority: 2
+    lang: en
+    feeds: [news]
+
+  - id: techcrunch
+    type: rss
+    url: https://techcrunch.com/feed/
+    priority: 2
+    lang: en
+    feeds: [news]
+
+  - id: ars_technica
+    type: rss
+    url: https://feeds.arstechnica.com/arstechnica/index
+    priority: 2
+    lang: en
+    feeds: [news]
+
+  - id: mit_tech_review_ai
+    type: rss
+    url: https://www.technologyreview.com/topic/artificial-intelligence/feed
+    priority: 1
+    lang: en
+    feeds: [news]
+
+  - id: numerama
+    type: rss
+    url: https://www.numerama.com/feed/
+    priority: 3
+    lang: fr
+    feeds: [news]
+
+  # Désactivé : les conditions du flux le réservent à "un usage strictement personnel,
+  # non professionnel et non collectif". À réactiver seulement avec l'accord du bureau.
+  - id: le_monde_pixels
+    type: rss
+    url: https://www.lemonde.fr/pixels/rss_full.xml
+    priority: 3
+    lang: fr
+    feeds: [news]
+    enabled: false
+
+  # --- Blogs des labos et des acteurs IA ---
+  - id: hf_blog
+    type: rss
+    url: https://huggingface.co/blog/feed.xml
+    priority: 1
+    lang: en
+    feeds: [news]
+
+  - id: deepmind_blog
+    type: rss
+    url: https://deepmind.google/blog/rss.xml
+    priority: 1
+    lang: en
+    feeds: [news]
+
+  - id: openai_news
+    type: rss
+    url: https://openai.com/news/rss.xml
+    priority: 1
+    lang: en
+    feeds: [news]
+
+  - id: mistral_news
+    type: rss
+    url: https://mistral.ai/rss.xml
+    priority: 1
+    lang: en
+    feeds: [news]
+
+  # Anthropic : pas de flux RSS officiel (vérifié le 4 décembre 2026). Ses annonces
+  # arrivent par Hacker News et la presse.
+
+  - id: simon_willison
+    type: rss
+    url: https://simonwillison.net/atom/everything/
+    priority: 2
+    lang: en
+    feeds: [news]

@@ -15,4 +15,6 @@ npm test
 npm run cli -- collect
 ```
 
+Pendant la phase de test, tout est gratuit : le LLM par défaut est Gemini via l'offre gratuite de Google AI Studio (`LLM_PROVIDER=gemini`, clé sur https://aistudio.google.com/apikey). Claude (`LLM_PROVIDER=anthropic`) demande des crédits API prépayés, à prendre une fois le bot validé.
+
 La documentation complète (liaison du numéro, service systemd, poids des emojis, exemples de style) arrive avec le jalon 5.
