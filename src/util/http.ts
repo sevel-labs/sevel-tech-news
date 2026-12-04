@@ -65,26 +65,64 @@ const MAX_REDIRECTS = 5;
 
 export class UnsafeUrlError extends Error {}
 
-/** Adresse interne : boucle locale, réseau privé, lien local, CGNAT, multicast, réservé. */
-export function isPrivateAddress(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return (
-      a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224
-    );
+function isPrivateV4(bytes: number[]): boolean {
+  const [a, b] = bytes as [number, number];
+  return (
+    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a >= 224
+  );
+}
+
+/** Développe une adresse IPv6 (forme courte, hexadécimale ou à queue IPv4) en 16 octets. */
+export function ipv6Bytes(ip: string): number[] | null {
+  let s = ip.toLowerCase().replace(/%.*$/, '');
+  const v4tail = s.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4tail) {
+    const p = v4tail[1]!.split('.').map(Number);
+    s = s.slice(0, -v4tail[1]!.length) + `${((p[0]! << 8) | p[1]!).toString(16)}:${((p[2]! << 8) | p[3]!).toString(16)}`;
   }
-  const v6 = ip.toLowerCase();
-  const mapped = v6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateAddress(mapped[1]!);
-  return v6 === '::' || v6 === '::1' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith('ff');
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+  const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...tail];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.flatMap((g) => {
+    const n = parseInt(g, 16);
+    return [n >> 8, n & 0xff];
+  });
+}
+
+/**
+ * Adresse interne : boucle locale, réseau privé, lien local, CGNAT, multicast, réservé.
+ * En IPv6, les adresses qui embarquent une IPv4 (mappée ::ffff:0:0/96, compatible ::/96,
+ * NAT64 64:ff9b::/96, 6to4 2002::/16) sont jugées sur leur IPv4 ; Teredo (2001::/32) est refusé.
+ */
+export function isPrivateAddress(ip: string): boolean {
+  if (isIP(ip) === 4) return isPrivateV4(ip.split('.').map(Number));
+  const b = ipv6Bytes(ip);
+  if (!b) return true; // illisible : on refuse
+  const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
+  if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPrivateV4(b.slice(12));
+  if (zeros(0, 12)) return true; // ::, ::1 et IPv4 compatibles (obsolètes)
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return isPrivateV4(b.slice(12));
+  if (b[0] === 0x20 && b[1] === 0x02) return isPrivateV4(b.slice(2, 6));
+  if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x00 && b[3] === 0x00) return true; // Teredo
+  if ((b[0]! & 0xfe) === 0xfc) return true; // fc00::/7, adresses uniques locales
+  if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return true; // fe80::/10, lien local
+  if (b[0] === 0xff) return true; // multicast
+  return false;
 }
 
 /** Refuse les schémas autres que http(s) et les hôtes qui résolvent vers une adresse interne. */
 export async function assertPublicUrl(raw: string, resolve: Resolver = lookup): Promise<URL> {
   const u = new URL(raw);
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new UnsafeUrlError(`schéma refusé : ${u.protocol}`);
-  const host = u.hostname.replace(/^\[|\]$/g, '');
+  // Aucun site de news n'utilise une adresse IPv6 brute comme hôte : on refuse, sans chercher à l'interpréter.
+  if (u.hostname.startsWith('[')) throw new UnsafeUrlError(`hôte IPv6 littéral refusé : ${u.hostname}`);
+  const host = u.hostname;
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new UnsafeUrlError(`hôte interne refusé : ${host}`);
   }
