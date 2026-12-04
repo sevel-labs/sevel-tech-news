@@ -77,14 +77,53 @@ export function recentSharedTitles(db: DB, sinceIso: string): string[] {
        ORDER BY first_shared_at DESC LIMIT 80`,
     )
     .all(sinceIso) as { url: string; page_title: string }[];
-  return rows.map((r) => `${r.page_title} (${new URL(r.url).hostname.replace(/^www\./, '')})`);
+  return rows.map((r) => `${cleanTitle(r.page_title)} (${new URL(r.url).hostname.replace(/^www\./, '')})`);
 }
 
-export function extractTitle(html: string): string | null {
-  const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
-  const raw = og?.[1] ?? html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
-  const title = raw ? stripHtml(raw) : '';
-  return title ? truncate(title, 200) : null;
+/** Seul le début de la page est lu : og:title et <title> sont dans le <head>. */
+const TITLE_SCAN_BYTES = 64 * 1024;
+const MAX_TAG = 2048;
+
+/**
+ * Titre d'une page : og:title, sinon <title>. Analyse linéaire (indexOf, balises bornées) :
+ * pas d'expression régulière à retours arrière sur du HTML tiers.
+ */
+export function extractTitle(page: string): string | null {
+  const head = page.slice(0, TITLE_SCAN_BYTES);
+  const lower = head.toLowerCase();
+  let og: string | undefined;
+  for (let i = lower.indexOf('<meta'); i >= 0 && !og; i = lower.indexOf('<meta', i + 5)) {
+    const end = lower.indexOf('>', i);
+    if (end < 0) break;
+    if (end - i > MAX_TAG) continue;
+    const tag = head.slice(i, end);
+    if (!/\bproperty\s*=\s*["']og:title["']/i.test(tag)) continue;
+    og = tag.match(/\bcontent\s*=\s*"([^"]*)"/i)?.[1] ?? tag.match(/\bcontent\s*=\s*'([^']*)'/i)?.[1];
+  }
+  let raw = og;
+  if (!raw) {
+    const start = lower.indexOf('<title');
+    const open = start >= 0 ? lower.indexOf('>', start) : -1;
+    const close = open >= 0 ? lower.indexOf('</title', open) : -1;
+    if (close > open && close - open <= MAX_TAG) raw = head.slice(open + 1, close);
+  }
+  const title = raw ? cleanTitle(stripHtml(raw)) : '';
+  return title || null;
+}
+
+/**
+ * Un titre de page tierce finit dans un prompt : une seule ligne, sans caractères de mise en forme
+ * Markdown, 150 caractères au plus.
+ */
+export function cleanTitle(title: string): string {
+  return truncate(
+    title
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/[#`*_>[\]{}<]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    150,
+  );
 }
 
 /**
